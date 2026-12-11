@@ -21,6 +21,7 @@
     <p class="muted small">使用你的 Google 帳號登入。學生不需要登入，掃 QR code 即可。</p>
     <button class="primary" id="loginBtn" style="width:100%;padding:11px;margin-top:8px">使用 Google 帳號登入</button>
     <p class="small" style="color:var(--warn)" id="loginErr"></p>
+    <p class="small muted" style="text-align:center;margin-top:14px;border-top:1px solid var(--line);padding-top:12px">我是學生 → <a href="s.html">學生入口</a></p>
   </div>
 </div>
 
@@ -118,6 +119,20 @@
   </div>
 </div>
 
+<!-- 出題 chooser -->
+<div id="chooser" class="modal hidden">
+  <div class="card" style="width:min(760px,100%)">
+    <div class="row"><h3>出題</h3><div class="spacer"></div><button class="ghost" id="chClose">✕</button></div>
+    <p class="muted" style="text-align:center">您可根據情境需求，選擇一種題型開始編輯</p>
+    <div class="choose-grid">
+      <div class="choose-card"><div class="ch-ic">☰</div><h3>課堂互動</h3>
+        <button data-new="single">單選題</button><button data-new="multi">多選題</button><button data-new="text">問答題</button><button data-new="image">拍照上傳</button></div>
+      <div class="choose-card"><div class="ch-ic">▤</div><h3>考試測驗</h3><button data-new="quiz">計分考卷</button></div>
+      <div class="choose-card"><div class="ch-ic">👥</div><h3>分組報告</h3><button data-new="peer">同儕互評</button></div>
+    </div>
+  </div>
+</div>
+
 <!-- Question editor -->
 <div id="qModal" class="modal hidden">
   <div class="card">
@@ -129,16 +144,37 @@
           <option value="multi">複選題</option>
           <option value="text">簡答題</option>
           <option value="image">拍照上傳</option>
+          <option value="quiz">計分考卷</option>
+          <option value="peer">同儕互評</option>
         </select></div>
       <div style="flex:1"><label>資料夾（選填）</label><input id="qmFolder" list="folders" placeholder="例如：第3週"><datalist id="folders"></datalist></div>
     </div>
-    <label>題目</label><textarea id="qmText" rows="3"></textarea>
-    <label>題目圖片（選填）</label><input type="file" id="qmImg" accept="image/*">
-    <div class="row small"><img id="qmImgPrev" class="hidden" style="max-height:90px;border-radius:6px"><button class="ghost small hidden" id="qmImgDel">移除圖片</button></div>
+    <label id="qmTextLabel">題目</label><textarea id="qmText" rows="3"></textarea>
+    <div id="qmImgBox"><label>題目圖片（選填）</label><input type="file" id="qmImg" accept="image/*">
+    <div class="row small"><img id="qmImgPrev" class="hidden" style="max-height:90px;border-radius:6px"><button class="ghost small hidden" id="qmImgDel">移除圖片</button></div></div>
     <div id="qmOptsBox">
       <label>選項（勾選＝正確答案，可不勾）</label>
       <div id="qmOpts"></div>
       <button class="small" id="qmAddOpt">＋ 選項</button>
+    </div>
+    <!-- 計分考卷 -->
+    <div id="qzBox" class="hidden">
+      <label>考卷題目（單選／複選自動計分；問答題由老師評分）</label>
+      <div id="qzItems"></div>
+      <div class="row small" style="margin-top:6px"><button class="small" data-add="single">＋ 單選題</button><button class="small" data-add="multi">＋ 複選題</button><button class="small" data-add="text">＋ 問答題</button><div class="spacer"></div><span class="muted">滿分 <b id="qzTotal">0</b></span></div>
+    </div>
+    <!-- 同儕互評 -->
+    <div id="prBox" class="hidden">
+      <div class="row">
+        <div style="flex:2"><label>組別（一行一組）</label><textarea id="prGroups" rows="5" placeholder="第1組&#10;第2組"></textarea></div>
+        <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="2" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div></div>
+      </div>
+      <div class="row">
+        <div style="flex:2"><label>評分項目（一行一項）</label><textarea id="prCrit" rows="4"></textarea></div>
+        <div style="flex:1"><label>每項分數</label><select id="prMax"><option value="5">1–5 分</option><option value="10">1–10 分</option></select>
+          <label style="display:flex;gap:6px;align-items:center;margin-top:12px"><input type="checkbox" id="prComment" style="width:auto" checked> 寫評語</label></div>
+      </div>
+      <p class="small muted">學生先選自己的組別（不能評自己組），再為其他組評分。公布結果後，各組只看得到自己組的平均分數與匿名評語。</p>
     </div>
     <div class="row" style="margin-top:16px"><div class="spacer"></div><button id="qmCancel">取消</button><button class="primary" id="qmSave">儲存</button></div>
   </div>

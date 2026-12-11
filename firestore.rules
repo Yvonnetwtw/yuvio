@@ -58,7 +58,7 @@ service cloud.firestore {
         allow create, update: if isMember(cid)
           && aid == request.resource.data.questionId + '_' + request.auth.uid
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.keys().hasOnly(['questionId', 'uid', 'studentId', 'name', 'choice', 'text', 'image', 'at', 'edits'])
+          && request.resource.data.keys().hasOnly(['questionId', 'uid', 'studentId', 'name', 'choice', 'text', 'image', 'at', 'edits', 'items', 'group'])
           && request.resource.data.studentId == get(studentPath(cid)).data.studentId
           && (request.resource.data.image == null || (request.resource.data.image is string && request.resource.data.image.size() < 900000))
           && (request.resource.data.text is string && request.resource.data.text.size() <= 5000)

@@ -9,6 +9,7 @@ let ANN = [];            // announcements
 let READS = [];          // read receipts
 let ANS = [];            // answers of selected question
 let KEYS = {};           // qid -> correct[]
+let KEYX = {};           // qid -> full answer-key doc (quiz items, manual scores)
 let selQ = null, tab = 'q', editing = null, qmImage;
 let unsub = [], unsubAns = null, counts = null;
 
@@ -48,6 +49,7 @@ function route() {
 // ---------- courses ----------
 async function loadCourses() {
   show('vCourses'); $('#crumb').textContent = user.email;
+  $('#newCourseBtn').classList.remove('hidden');
   try {
     const snap = await getDocs(query(collection(db, 'courses'), where('owner', '==', user.uid)));
     const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.semester || '').localeCompare(a.semester || '') || a.name.localeCompare(b.name));
@@ -57,7 +59,15 @@ async function loadCourses() {
         <h3 style="margin:10px 0 6px">${esc(c.name)}</h3>
       </div>`).join('') : '<p class="muted">還沒有課程。按「＋ 新增課程」開始。</p>';
     $$('.course-card').forEach(el => el.onclick = () => location.hash = 'c/' + el.dataset.id);
-  } catch (e) { fail(e); $('#courseGrid').innerHTML = `<p style="color:var(--warn)">無法讀取課程。請確認 Firestore 規則裡的教師 Email 是 <b>${esc(user.email)}</b>。</p>`; }
+  } catch (e) {
+    console.error(e);
+    $('#newCourseBtn').classList.add('hidden');
+    $('#courseGrid').innerHTML = e.code === 'permission-denied'
+      ? `<div class="card" style="max-width:520px"><h3>這個帳號不是 YUVIO 教師帳號</h3>
+         <p class="muted"><b>${esc(user.email)}</b> 沒有教師權限，無法建立或查看課程。</p>
+         <p class="muted small">請按右上角「登出」，再用教師的 Google 帳號登入。學生不需要登入，掃 QR code 即可作答。</p></div>`
+      : `<p style="color:var(--warn)">無法讀取課程：${esc(e.message || e)}</p>`;
+  }
 }
 async function newCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -102,7 +112,7 @@ async function openCourse(cid) {
     if (!selQ) { const live = Q.find(q => q.status === 'live'); if (live) selectQ(live.id); }
     renderQList(); renderDetail();
   }, fail));
-  unsub.push(onSnapshot(col('keys'), snap => { KEYS = {}; snap.docs.forEach(d => KEYS[d.id] = d.data().correct || []); renderDetail(); }, fail));
+  unsub.push(onSnapshot(col('keys'), snap => { KEYS = {}; KEYX = {}; snap.docs.forEach(d => { KEYS[d.id] = d.data().correct || []; KEYX[d.id] = d.data(); }); renderDetail(); }, fail));
   unsub.push(onSnapshot(col('students'), snap => { STU = {}; snap.docs.forEach(d => STU[d.id] = d.data()); renderHeader(); renderDetail(); renderStudents(); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('announcements'), snap => { ANN = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('reads'), snap => { READS = snap.docs.map(d => d.data()); renderAnns(); }, fail));
@@ -154,10 +164,49 @@ function selectQ(id) {
 function countsFor(q, ans) { return (q.options || []).map((_, i) => ans.filter(a => (a.choice || []).includes(i)).length); }
 // Keep the stats students see up to date while results are shown
 let statsT;
+const sameSet = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
+const keyItems = q => ((KEYX[q.id] || {}).items || []).map(x => (x && x.c) || []);
+function quizScore(q, a) {
+  const kx = KEYX[q.id] || {}, ki = keyItems(q), manual = kx.manual || {};
+  let auto = 0, man = 0, max = 0;
+  (q.items || []).forEach((it, i) => {
+    const p = Number(it.points) || 0; max += p;
+    const ans = (a && a.items && a.items[i]) || {};
+    if (it.type === 'text') { const m = manual[a.uid + '_' + i]; if (m != null && m !== '') man += Number(m) || 0; }
+    else if ((ki[i] || []).length && sameSet(ans.choice, ki[i])) auto += p;
+  });
+  return { auto, manual: man, total: auto + man, max };
+}
+function peerStats(q, ans) {
+  const K = (q.criteria || []).length;
+  const groups = (q.groups || []).map(name => ({ name, sums: Array(K).fill(0), n: 0, comments: [] }));
+  ans.forEach(a => (a.items || []).forEach(r => {
+    const x = groups[r.g];
+    if (!x || r.g === a.group || !Array.isArray(r.s) || r.s.length !== K || r.s.some(v => !v)) return;
+    r.s.forEach((v, k) => x.sums[k] += Number(v)); x.n++;
+    if (r.c) x.comments.push({ c: r.c, who: a.name, sid: a.studentId });
+  }));
+  groups.forEach(x => {
+    x.avg = x.sums.map(v => x.n ? Math.round(v / x.n * 10) / 10 : 0);
+    x.total = x.n ? Math.round(x.sums.reduce((s, v) => s + v, 0) / x.n * 10) / 10 : 0;
+  });
+  const order = groups.filter(x => x.n).sort((a, b) => b.total - a.total);
+  groups.forEach(x => x.rank = x.n ? order.findIndex(o => o.total === x.total) + 1 : null);
+  return groups;
+}
+function statsFor(q, ans) {
+  if (q.type === 'single' || q.type === 'multi') return { total: ans.length, counts: countsFor(q, ans) };
+  if (q.type === 'peer') return { total: ans.length, groups: peerStats(q, ans).map(x => ({ avg: x.avg, total: x.total, n: x.n, rank: x.rank, comments: x.comments.map(c => c.c) })) };
+  if (q.type === 'quiz') {
+    const sc = ans.map(a => quizScore(q, a).total);
+    return { total: ans.length, avg: sc.length ? Math.round(sc.reduce((s, v) => s + v, 0) / sc.length * 10) / 10 : 0, max: sc.length ? Math.max(...sc) : 0 };
+  }
+  return null;
+}
 function syncStats() {
   const q = Q.find(x => x.id === selQ);
-  if (!q || !q.showResult || !(q.options || []).length) return;
-  const stats = { total: ANS.length, counts: countsFor(q, ANS) };
+  if (!q || !q.showResult) return;
+  const stats = statsFor(q, ANS); if (!stats) return;
   if (JSON.stringify(stats) === JSON.stringify(q.stats)) return;
   clearTimeout(statsT); statsT = setTimeout(() => updateDoc(dref('questions', q.id), { stats }).catch(fail), 800);
 }
@@ -190,6 +239,10 @@ function renderDetail() {
     html += barsHTML(q.options, countsFor(q, ANS), ANS.length, correct, q.showResult || q.status === 'closed');
     html += '<details class="noprez" style="margin-top:12px"><summary class="small muted">個別作答</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>答案</th><th>時間</th></tr>' +
       ANS.map(a => `<tr><td>${esc(a.studentId)}</td><td>${esc(a.name)}</td><td>${(a.choice || []).map(i => LETTERS[i]).join(', ')}</td><td class="muted">${fmtTime(a.at)}</td></tr>`).join('') + '</table></details>';
+  } else if (q.type === 'quiz') {
+    html += quizResultsHTML(q);
+  } else if (q.type === 'peer') {
+    html += peerResultsHTML(q);
   } else {
     html += '<div class="answers">' + ANS.map(a => `<div class="ans">
       ${a.image ? `<img src="${a.image}" loading="lazy" data-lb>` : ''}
@@ -199,11 +252,54 @@ function renderDetail() {
   }
   $('#results').innerHTML = html;
   $$('#results img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
+  $$('#results input.manual').forEach(inp => inp.onchange = () => {
+    const v = inp.value === '' ? null : Math.max(0, Number(inp.value));
+    updateDoc(dref('keys', q.id), { ['manual.' + inp.dataset.uid + '_' + inp.dataset.i]: v }).then(() => toast('已儲存分數')).catch(fail);
+  });
 
   const done = new Set(ANS.map(a => a.studentId));
   const un = studentList().filter(s => !done.has(s.studentId));
   $('#nUn').textContent = un.length;
   $('#unans').innerHTML = un.map(s => `${esc(s.name)}（${esc(s.studentId)}）`).join('、') || '全部都作答了';
+}
+
+function quizResultsHTML(q) {
+  const kx = KEYX[q.id] || {}, ki = keyItems(q), st = statsFor(q, ANS);
+  const max = (q.items || []).reduce((s, it) => s + (Number(it.points) || 0), 0);
+  let h = `<div class="row" style="gap:26px;margin:12px 0 4px">
+    <div class="stat"><span class="small muted">平均</span><span class="bignum">${st.avg}</span></div>
+    <div class="stat"><span class="small muted">最高</span><span class="bignum">${st.max}</span></div>
+    <div class="stat"><span class="small muted">滿分</span><span class="bignum" style="color:var(--muted)">${max}</span></div></div>`;
+  (q.items || []).forEach((it, i) => {
+    h += `<div class="qz-q"><div class="row small" style="gap:8px"><b>第 ${i + 1} 題</b><span class="pill">${TYPE_LABEL[it.type]}</span><span class="muted">${it.points} 分</span></div>
+      <div style="white-space:pre-wrap;margin:4px 0">${esc(it.title)}</div>`;
+    if (it.type !== 'text') {
+      const counts = it.options.map((_, j) => ANS.filter(a => (((a.items || [])[i] || {}).choice || []).includes(j)).length);
+      h += barsHTML(it.options, counts, ANS.length, ki[i], true);
+    } else {
+      h += '<div class="answers">' + ANS.map(a => {
+        const t = ((a.items || [])[i] || {}).text || '', m = (kx.manual || {})[a.uid + '_' + i];
+        return `<div class="ans"><div class="txt">${t ? esc(t) : '<span class="muted">（未作答）</span>'}</div><div class="who">${esc(a.name)} · ${esc(a.studentId)}</div>
+          <div class="row small noprez" style="margin-top:6px;gap:6px">得分 <input class="manual" type="number" min="0" max="${it.points}" data-uid="${a.uid}" data-i="${i}" value="${m ?? ''}"> / ${it.points}</div></div>`;
+      }).join('') + '</div>';
+      if (!ANS.length) h += '<p class="muted small">等待學生作答…</p>';
+    }
+    h += '</div>';
+  });
+  h += `<details class="noprez" open style="margin-top:16px"><summary class="small muted">成績表</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>選擇題（自動）</th><th>問答題（老師）</th><th>總分</th><th>時間</th></tr>` +
+    [...ANS].sort((a, b) => a.studentId.localeCompare(b.studentId)).map(a => { const s = quizScore(q, a); return `<tr><td>${esc(a.studentId)}</td><td>${esc(a.name)}</td><td>${s.auto}</td><td>${s.manual}</td><td><b>${s.total}</b> / ${s.max}</td><td class="muted">${fmtTime(a.at)}</td></tr>`; }).join('') + '</table></details>';
+  return h;
+}
+function peerResultsHTML(q) {
+  const groups = peerStats(q, ANS), K = (q.criteria || []).length;
+  let h = `<table class="rank-table" style="margin-top:14px"><tr><th>組別</th>${q.criteria.map(c => `<th>${esc(c)}</th>`).join('')}<th>平均總分</th><th>評分人數</th><th>名次</th></tr>` +
+    groups.map(x => `<tr><td><b>${esc(x.name)}</b></td>${x.avg.map(v => `<td>${x.n ? v : '—'}</td>`).join('')}<td><b>${x.n ? x.total : '—'}</b></td><td>${x.n}</td><td>${x.rank ?? '—'}</td></tr>`).join('') +
+    `</table><p class="small muted">每項 1–${q.max} 分，總分 ${q.max * K} 分。學生不能評自己的組。</p>`;
+  if (q.comment) h += `<details class="noprez" style="margin-top:10px"><summary class="small muted">評語（含評分者姓名，只有老師看得到）</summary>` +
+    groups.map(x => `<div style="margin:8px 0"><b>${esc(x.name)}</b>${x.comments.map(c => `<div class="small">・${esc(c.c)} <span class="muted">— ${esc(c.who)} ${esc(c.sid)}</span></div>`).join('') || '<div class="small muted">（無）</div>'}</div>`).join('') + '</details>';
+  h += `<details class="noprez" style="margin-top:6px"><summary class="small muted">評分者名單</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>自己組別</th><th>評了幾組</th></tr>` +
+    ANS.map(a => `<tr><td>${esc(a.studentId)}</td><td>${esc(a.name)}</td><td>${a.group >= 0 ? esc(q.groups[a.group] || '') : '（無）'}</td><td>${(a.items || []).length}</td></tr>`).join('') + '</table></details>';
+  return h;
 }
 
 async function deleteAnswersOf(qid) {
@@ -226,8 +322,8 @@ async function qAction(q, act) {
   if (act === 'dup') {
     const id = newId(); const { id: _, ...rest } = q;
     const b = writeBatch(db);
-    b.set(dref('questions', id), { ...rest, title: q.title + '（複製）', status: 'draft', showResult: false, correct: [], stats: null, createdAt: serverTimestamp() });
-    b.set(dref('keys', id), { correct: KEYS[q.id] || [] });
+    b.set(dref('questions', id), { ...rest, title: q.title + '（複製）', status: 'draft', showResult: false, correct: [], itemsCorrect: null, stats: null, createdAt: serverTimestamp() });
+    b.set(dref('keys', id), { correct: KEYS[q.id] || [], items: (KEYX[q.id] || {}).items || [] });
     await b.commit(); selectQ(id); return;
   }
   if (act === 'del') {
@@ -239,34 +335,45 @@ async function qAction(q, act) {
   }
   if (act === 'start') {
     const b = writeBatch(db);
-    Q.filter(x => x.status === 'live' && x.id !== q.id).forEach(x => b.update(dref('questions', x.id), { status: 'closed', closedAt: serverTimestamp() }));
-    b.update(qref, { status: 'live', showResult: false, correct: [], stats: null, openedAt: serverTimestamp() });
+    b.update(qref, { status: 'live', showResult: false, correct: [], itemsCorrect: null, stats: null, openedAt: serverTimestamp() });
     b.update(doc(db, 'courses', C.id), { currentQ: q.id });
     return b.commit();
   }
   if (act === 'stop') return updateDoc(qref, { status: 'closed', closedAt: serverTimestamp() });
   if (act === 'reveal') {
     const b = writeBatch(db);
-    b.update(qref, { showResult: true, correct: KEYS[q.id] || [], stats: { total: ANS.length, counts: countsFor(q, ANS) } });
+    b.update(qref, { showResult: true, correct: KEYS[q.id] || [], itemsCorrect: q.type === 'quiz' ? ((KEYX[q.id] || {}).items || []) : null, stats: statsFor(q, ANS) });
     b.update(doc(db, 'courses', C.id), { currentQ: q.id });
     return b.commit();
   }
-  if (act === 'hide') return updateDoc(qref, { showResult: false, correct: [], stats: null });
+  if (act === 'hide') return updateDoc(qref, { showResult: false, correct: [], itemsCorrect: null, stats: null });
   if (act === 'reset') {
     if (!confirm('清除這一題所有學生的作答？')) return;
     await deleteAnswersOf(q.id);
-    return updateDoc(qref, { status: 'draft', showResult: false, correct: [], stats: null });
+    return updateDoc(qref, { status: 'draft', showResult: false, correct: [], itemsCorrect: null, stats: null });
   }
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.body.classList.remove('present'); $('#lightbox').classList.add('hidden'); } });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) document.body.classList.remove('present'); });
 
 // ---------- question editor ----------
-$('#newQBtn').onclick = () => openEditor(null);
-function openEditor(q) {
+$('#newQBtn').onclick = () => $('#chooser').classList.remove('hidden');
+$('#chClose').onclick = () => $('#chooser').classList.add('hidden');
+$$('#chooser [data-new]').forEach(b => b.onclick = () => { $('#chooser').classList.add('hidden'); openEditor(null, b.dataset.new); });
+function openEditor(q, preset) {
   editing = q; qmImage = undefined;
-  $('#qmTitle').textContent = q ? '編輯題目' : '新題目';
-  $('#qmType').value = q ? q.type : 'single';
+  $('#qmTitle').textContent = q ? '編輯' : '新增：' + TYPE_LABEL[preset || 'single'];
+  $('#qmType').value = q ? q.type : (preset || 'single');
+  // 計分考卷
+  $('#qzItems').innerHTML = '';
+  if (q && q.type === 'quiz') { const ki = keyItems(q); (q.items || []).forEach((it, i) => addQzItem(it, ki[i] || [])); }
+  else { addQzItem({ type: 'single' }); }
+  qzTotal();
+  // 同儕互評
+  $('#prGroups').value = q && q.type === 'peer' ? q.groups.join('\n') : Array.from({ length: 6 }, (_, i) => `第${i + 1}組`).join('\n');
+  $('#prCrit').value = q && q.type === 'peer' ? q.criteria.join('\n') : '內容\n表達\n創意\n時間掌控';
+  $('#prMax').value = String(q && q.type === 'peer' ? q.max : 5);
+  $('#prComment').checked = q && q.type === 'peer' ? !!q.comment : true;
   $('#qmFolder').value = q ? (q.folder || '') : ($('#qmFolder').value || '');
   $('#qmText').value = q ? q.title : '';
   $('#qmImg').value = '';
@@ -290,7 +397,41 @@ function addOpt(v = '', ok = false) {
 }
 $('#qmAddOpt').onclick = () => addOpt();
 $('#qmType').onchange = syncType;
-function syncType() { $('#qmOptsBox').classList.toggle('hidden', !['single', 'multi'].includes($('#qmType').value)); }
+function syncType() {
+  const t = $('#qmType').value;
+  $('#qmOptsBox').classList.toggle('hidden', !['single', 'multi'].includes(t));
+  $('#qzBox').classList.toggle('hidden', t !== 'quiz');
+  $('#prBox').classList.toggle('hidden', t !== 'peer');
+  $('#qmImgBox').classList.toggle('hidden', t === 'quiz' || t === 'peer');
+  $('#qmTextLabel').textContent = t === 'quiz' ? '考卷名稱／說明' : t === 'peer' ? '活動名稱（例如：期末報告互評）' : '題目';
+}
+function addQzItem(it = {}, correct = []) {
+  const type = it.type || 'single';
+  const d = document.createElement('div'); d.className = 'qz-item'; d.dataset.type = type;
+  d.innerHTML = `<div class="row small" style="gap:6px"><b class="qz-no"></b><span class="pill">${TYPE_LABEL[type]}</span><div class="spacer"></div>配分 <input type="number" class="qz-pts" min="0" max="100" value="${it.points ?? 10}"><button class="ghost small qz-del" title="刪除">✕</button></div>
+    <textarea class="qz-title" rows="2" placeholder="題目" style="margin-top:6px">${esc(it.title || '')}</textarea>
+    ${type !== 'text' ? '<div class="qz-opts" style="margin-top:6px"></div><button class="small qz-addopt">＋ 選項</button> <span class="small muted">勾選＝正確答案</span>' : '<p class="small muted" style="margin:4px 0 0">學生輸入文字，老師在結果頁給分。</p>'}`;
+  const optsBox = d.querySelector('.qz-opts');
+  const addO = (v = '', ok = false) => {
+    const n = optsBox.children.length; if (n >= 10) return;
+    const r = document.createElement('div'); r.className = 'opt-row';
+    r.innerHTML = `<b style="width:18px">${LETTERS[n]}</b><input type="text" value="${esc(v)}"><input type="checkbox" ${ok ? 'checked' : ''} title="正確答案"><button class="ghost small">✕</button>`;
+    r.querySelector('button').onclick = () => { r.remove(); [...optsBox.children].forEach((x, i) => x.querySelector('b').textContent = LETTERS[i]); };
+    optsBox.appendChild(r);
+  };
+  if (optsBox) { (it.options && it.options.length ? it.options : ['', '', '', '']).forEach((o, i) => addO(o, correct.includes(i))); d.querySelector('.qz-addopt').onclick = () => addO(); }
+  d.querySelector('.qz-del').onclick = () => { d.remove(); qzTotal(); };
+  d.querySelector('.qz-pts').oninput = qzTotal;
+  $('#qzItems').appendChild(d); qzTotal();
+}
+function qzTotal() {
+  const items = [...$('#qzItems').children];
+  items.forEach((d, i) => d.querySelector('.qz-no').textContent = `第 ${i + 1} 題`);
+  $('#qzTotal').textContent = items.reduce((s, d) => s + (Number(d.querySelector('.qz-pts').value) || 0), 0);
+}
+$$('#qzBox [data-add]').forEach(b => b.onclick = () => addQzItem({ type: b.dataset.add }));
+$('#prGen').onclick = () => { const n = Math.min(30, Math.max(2, Number($('#prN').value) || 6)); $('#prGroups').value = Array.from({ length: n }, (_, i) => `第${i + 1}組`).join('\n'); };
+const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
 $('#qmCancel').onclick = () => $('#qModal').classList.add('hidden');
 $('#qmSave').onclick = async () => {
   const type = $('#qmType').value;
@@ -298,17 +439,40 @@ $('#qmSave').onclick = async () => {
   const rows = choice ? [...$('#qmOpts').children].map(d => ({ t: d.querySelector('input[type=text]').value.trim().slice(0, 300), ok: d.querySelector('input[type=checkbox]').checked })).filter(r => r.t) : [];
   const data = { type, folder: $('#qmFolder').value.trim().slice(0, 100), title: $('#qmText').value.trim().slice(0, 2000), options: rows.map(r => r.t) };
   const correct = rows.map((r, i) => r.ok ? i : -1).filter(i => i >= 0);
-  if (qmImage !== undefined) data.image = qmImage;
-  if (!data.title) return toast('請輸入題目');
+  if (qmImage !== undefined && type !== 'quiz' && type !== 'peer') data.image = qmImage;
+  if (!data.title) return toast(type === 'quiz' ? '請輸入考卷名稱' : type === 'peer' ? '請輸入活動名稱' : '請輸入題目');
   if (choice && data.options.length < 2) return toast('至少兩個選項');
+  let keyDoc = { correct };
+  if (type === 'quiz') {
+    const blocks = [...$('#qzItems').children];
+    if (!blocks.length) return toast('請至少加入一題');
+    const items = [], kItems = [];
+    for (const [i, d] of blocks.entries()) {
+      const t = d.dataset.type, title = d.querySelector('.qz-title').value.trim().slice(0, 2000);
+      if (!title) return toast(`第 ${i + 1} 題還沒有題目`);
+      const rows = t === 'text' ? [] : [...d.querySelectorAll('.opt-row')].map(r => ({ t: r.querySelector('input[type=text]').value.trim().slice(0, 300), ok: r.querySelector('input[type=checkbox]').checked })).filter(r => r.t);
+      if (t !== 'text' && rows.length < 2) return toast(`第 ${i + 1} 題至少要兩個選項`);
+      if (t !== 'text' && !rows.some(r => r.ok)) return toast(`第 ${i + 1} 題請勾選正確答案`);
+      items.push({ type: t, title, points: Math.max(0, Number(d.querySelector('.qz-pts').value) || 0), options: rows.map(r => r.t) });
+      kItems.push({ c: rows.map((r, j) => r.ok ? j : -1).filter(j => j >= 0) });
+    }
+    data.items = items; keyDoc = { correct: [], items: kItems };
+  }
+  if (type === 'peer') {
+    const groups = lines($('#prGroups').value).map(x => x.slice(0, 40)).slice(0, 30);
+    const criteria = lines($('#prCrit').value).map(x => x.slice(0, 40)).slice(0, 8);
+    if (groups.length < 2) return toast('至少要兩組');
+    if (!criteria.length) return toast('至少要一個評分項目');
+    Object.assign(data, { groups, criteria, max: Number($('#prMax').value) || 5, comment: $('#prComment').checked });
+  }
   try {
     const id = editing ? editing.id : newId();
     const b = writeBatch(db);
     if (editing) {
-      if (editing.showResult) data.correct = correct;
+      if (editing.showResult) { data.correct = correct; if (type === 'quiz') data.itemsCorrect = keyDoc.items; }
       b.update(dref('questions', id), data);
-    } else b.set(dref('questions', id), { ...data, image: data.image || null, status: 'draft', showResult: false, correct: [], stats: null, createdAt: serverTimestamp() });
-    b.set(dref('keys', id), { correct });
+    } else b.set(dref('questions', id), { ...data, image: data.image || null, status: 'draft', showResult: false, correct: [], itemsCorrect: null, stats: null, createdAt: serverTimestamp() });
+    b.set(dref('keys', id), keyDoc, { merge: true });
     await b.commit();
     $('#qModal').classList.add('hidden'); selectQ(id);
   } catch (e) { fail(e); }
@@ -371,14 +535,28 @@ const csvCell = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v)
 $('#expCsv').onclick = async () => {
   try {
     const answers = (await getDocs(col('answers'))).docs.map(d => d.data());
-    const rows = [['題目資料夾', '題目', '題型', '學號', '姓名', '答案', '是否正確', '有照片', '作答時間']];
+    const rows = [['題目資料夾', '題目', '題型', '學號', '姓名', '答案', '是否正確', '分數', '有照片', '作答時間']];
     for (const q of Q) {
       const key = KEYS[q.id] || [];
       for (const a of answers.filter(a => a.questionId === q.id)) {
+        if (q.type === 'quiz') {
+          const txt = (q.items || []).map((it, i) => { const x = (a.items || [])[i] || {}; return `${i + 1}.` + (it.type === 'text' ? (x.text || '') : (x.choice || []).map(j => LETTERS[j]).join('')); }).join('; ');
+          const sc = quizScore(q, a);
+          rows.push([q.folder, q.title, TYPE_LABEL[q.type], a.studentId, a.name, txt, '', `${sc.total}/${sc.max}`, '', isoTime(a.at)]);
+          continue;
+        }
+        if (q.type === 'peer') {
+          const mine = a.group >= 0 ? `（自己：${q.groups[a.group] || ''}）` : '';
+          for (const r of (a.items || [])) {
+            const txt = `${q.groups[r.g] || ''}${mine}：` + q.criteria.map((c, k) => `${c}${(r.s || [])[k] ?? ''}`).join(' ') + (r.c ? `「${r.c}」` : '');
+            rows.push([q.folder, q.title, TYPE_LABEL[q.type], a.studentId, a.name, txt, '', (r.s || []).reduce((t, v) => t + Number(v || 0), 0), '', isoTime(a.at)]);
+          }
+          continue;
+        }
         const ch = a.choice || [];
         const txt = q.type === 'single' || q.type === 'multi' ? ch.map(i => q.options[i]).join(' / ') : (a.text || '');
         const ok = key.length && ch.length ? (JSON.stringify([...ch].sort()) === JSON.stringify([...key].sort()) ? 'Y' : 'N') : '';
-        rows.push([q.folder, q.title, TYPE_LABEL[q.type], a.studentId, a.name, txt, ok, a.image ? 'Y' : '', isoTime(a.at)]);
+        rows.push([q.folder, q.title, TYPE_LABEL[q.type], a.studentId, a.name, txt, ok, '', a.image ? 'Y' : '', isoTime(a.at)]);
       }
     }
     download(`${C.name}_yuvio.csv`, '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
