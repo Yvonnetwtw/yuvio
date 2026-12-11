@@ -1,0 +1,82 @@
+rules_version = '2';
+// YUVIO security rules — paste into Firebase console → Firestore Database → Rules → Publish
+// ▼▼ Put YOUR Google email here (lower-case). Add more teachers separated by commas. ▼▼
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function teacherEmails() { return ['chingtw2006@gmail.com']; }
+
+    function signedIn() { return request.auth != null; }
+    function isTeacher() {
+      return signedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '').lower() in teacherEmails();
+    }
+    function courseDoc(cid) { return get(/databases/$(database)/documents/courses/$(cid)); }
+    function isOwner(cid) { return isTeacher() && courseDoc(cid).data.owner == request.auth.uid; }
+    function studentPath(cid) { return /databases/$(database)/documents/courses/$(cid)/students/$(request.auth.uid); }
+    function isMember(cid) { return signedIn() && exists(studentPath(cid)); }
+    function isOwnerAfter(cid) { return getAfter(/databases/$(database)/documents/courses/$(cid)).data.owner == request.auth.uid; }
+
+    // Course code → course id (students look this up after scanning the QR)
+    match /codes/{code} {
+      allow get: if signedIn();
+      allow create: if isTeacher() && isOwnerAfter(request.resource.data.courseId);
+      allow delete: if isTeacher() && isOwner(resource.data.courseId);
+    }
+
+    match /courses/{cid} {
+      allow get: if signedIn();
+      allow list: if isTeacher() && resource.data.owner == request.auth.uid;
+      allow create: if isTeacher() && request.resource.data.owner == request.auth.uid;
+      allow update: if isTeacher() && resource.data.owner == request.auth.uid
+                    && request.resource.data.owner == resource.data.owner;
+      allow delete: if isTeacher() && resource.data.owner == request.auth.uid;
+
+      match /questions/{qid} {
+        allow read: if isOwner(cid) || isMember(cid);
+        allow write: if isOwner(cid);
+      }
+      // Correct answers stay here (teacher only) until results are revealed
+      match /keys/{qid} {
+        allow read, write: if isOwner(cid);
+      }
+      match /students/{uid} {
+        allow get: if isOwner(cid) || (signedIn() && request.auth.uid == uid);
+        allow list: if isOwner(cid);
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['studentId', 'name', 'joinedAt', 'lastSeen'])
+          && request.resource.data.studentId is string
+          && request.resource.data.studentId.size() > 0 && request.resource.data.studentId.size() <= 30
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+        allow delete: if isOwner(cid);
+      }
+      match /answers/{aid} {
+        allow read: if isOwner(cid)
+          || (signedIn() && aid.matches('.*_' + request.auth.uid));
+        allow create, update: if isMember(cid)
+          && aid == request.resource.data.questionId + '_' + request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['questionId', 'uid', 'studentId', 'name', 'choice', 'text', 'image', 'at', 'edits'])
+          && request.resource.data.studentId == get(studentPath(cid)).data.studentId
+          && (request.resource.data.image == null || (request.resource.data.image is string && request.resource.data.image.size() < 900000))
+          && (request.resource.data.text is string && request.resource.data.text.size() <= 5000)
+          && get(/databases/$(database)/documents/courses/$(cid)/questions/$(request.resource.data.questionId)).data.status == 'live';
+        allow delete: if isOwner(cid);
+      }
+      match /announcements/{annId} {
+        allow read: if isOwner(cid) || isMember(cid);
+        allow write: if isOwner(cid);
+      }
+      match /reads/{rid} {
+        allow read: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
+        allow create, update: if isMember(cid)
+          && request.resource.data.uid == request.auth.uid
+          && rid == request.resource.data.aid + '_' + request.auth.uid
+          && request.resource.data.keys().hasOnly(['aid', 'uid', 'at']);
+        allow delete: if isOwner(cid);
+      }
+    }
+  }
+}

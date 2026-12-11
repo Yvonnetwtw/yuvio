@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>YUVIO</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <div class="logo">YU<span>VIO</span></div>
+  <div class="small muted" id="cTitle"></div>
+  <div class="spacer"></div>
+  <span class="small muted"><span class="status-dot" id="dot"></span><span id="who"></span></span>
+</div>
+
+<div class="stu">
+  <!-- Join -->
+  <div id="vJoin" class="card hidden">
+    <h2>加入課程</h2>
+    <label>課程代碼</label><input id="jCode" autocapitalize="characters" style="text-transform:uppercase;font-size:20px;letter-spacing:3px">
+    <label>學號</label><input id="jSid" autocomplete="off">
+    <label>姓名</label><input id="jName" autocomplete="name">
+    <button class="primary" id="jBtn" style="width:100%;margin-top:16px;padding:12px">加入</button>
+    <p class="small" style="color:var(--warn)" id="jErr"></p>
+  </div>
+
+  <!-- Main -->
+  <div id="vMain" class="hidden">
+    <div class="row" style="gap:6px;margin-bottom:12px">
+      <button class="on" id="tQ" style="flex:1">互動</button>
+      <button id="tA" style="flex:1">公告 <span class="pill live hidden" id="unreadN"></span></button>
+    </div>
+    <div id="paneQ"></div>
+    <div id="paneA" class="hidden"></div>
+    <p class="small muted" style="text-align:center;margin-top:20px"><a href="#" id="switchBtn" class="muted">換人／換課程</a></p>
+  </div>
+</div>
+
+<div id="lightbox" class="modal lightbox hidden"><img></div>
+<script src="config.js"></script>
+<script type="module" src="student.js"></script>
+</body>
+</html>

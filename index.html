@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YUVIO 教師端</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <div class="logo">YU<span>VIO</span></div>
+  <div id="crumb" class="muted"></div>
+  <div class="spacer"></div>
+  <button id="logoutBtn" class="ghost small hidden">登出</button>
+</div>
+
+<!-- Login -->
+<div id="vLogin" class="wrap hidden" style="max-width:380px;margin-top:60px">
+  <div class="card">
+    <h2>教師登入</h2>
+    <p class="muted small">使用你的 Google 帳號登入。學生不需要登入，掃 QR code 即可。</p>
+    <button class="primary" id="loginBtn" style="width:100%;padding:11px;margin-top:8px">使用 Google 帳號登入</button>
+    <p class="small" style="color:var(--warn)" id="loginErr"></p>
+  </div>
+</div>
+
+<!-- Courses -->
+<div id="vCourses" class="wrap hidden">
+  <div class="row" style="margin-bottom:16px">
+    <h2>我的課程</h2><div class="spacer"></div>
+    <button class="primary" id="newCourseBtn">＋ 新增課程</button>
+  </div>
+  <div id="courseGrid" class="grid-courses"></div>
+</div>
+
+<!-- Course -->
+<div id="vCourse" class="wrap hidden">
+  <div class="row wrap noprez">
+    <button class="ghost" id="backBtn">← 課程列表</button>
+    <h2 id="cName"></h2>
+    <span class="pill brand" id="cSem"></span>
+    <div class="spacer"></div>
+    <span class="small muted">課程代碼</span><span class="joincode" id="cCode" style="font-size:20px"></span>
+    <span class="small muted" style="margin-left:10px"><b id="joinedN">0</b> 位學生已加入</span>
+  </div>
+  <div class="tabs">
+    <button data-tab="q" class="on">互動題目</button>
+    <button data-tab="a">公告／作業</button>
+    <button data-tab="s">學生</button>
+    <button data-tab="x">匯出與設定</button>
+  </div>
+
+  <!-- Questions tab -->
+  <div id="tab-q" class="layout">
+    <div id="qside">
+      <div class="row" style="margin-bottom:10px">
+        <input id="qSearch" placeholder="搜尋題目…">
+        <button class="primary" id="newQBtn" style="white-space:nowrap">＋ 新題目</button>
+      </div>
+      <div id="qList" class="qlist"></div>
+    </div>
+    <div id="qMain">
+      <div class="card" id="qEmpty">
+        <h3>加入學生</h3>
+        <p class="muted">讓學生用手機掃描 QR code，或到下方網址輸入課程代碼。</p>
+        <div class="qrbox"><img id="qrImg0" alt="QR"><div><div class="joincode" id="code0"></div><div class="small muted" id="url0"></div></div></div>
+        <p class="muted small" style="margin-top:14px">左側選一題開始，或按「＋ 新題目」。</p>
+      </div>
+      <div class="card hidden" id="qDetail">
+        <div class="row wrap noprez" style="margin-bottom:10px" id="qControls"></div>
+        <div class="row" style="align-items:flex-start;gap:24px">
+          <div style="flex:1;min-width:0">
+            <div class="row" style="gap:8px;margin-bottom:6px"><span id="qStatus"></span><span class="pill" id="qType"></span><span class="small muted" id="qFolder"></span></div>
+            <h2 id="qtitle" style="white-space:pre-wrap"></h2>
+            <img id="qImg" class="qimg hidden" style="max-height:260px">
+          </div>
+          <div class="row" style="gap:22px">
+            <div class="stat"><span class="small muted">已作答</span><span class="bignum" id="nAns">0</span></div>
+            <div class="stat"><span class="small muted">已加入</span><span class="bignum" id="nJoined" style="color:var(--muted)">0</span></div>
+          </div>
+        </div>
+        <div class="prez-only" style="margin:12px 0">
+          <div class="qrbox"><img id="qrImg1" alt="QR"><div><div class="small muted">掃描加入或輸入代碼</div><div class="joincode" id="code1"></div><div class="small muted" id="url1"></div></div></div>
+        </div>
+        <div id="results"></div>
+        <details class="noprez" style="margin-top:16px" id="unansBox"><summary class="muted small">未作答學生 <b id="nUn">0</b></summary><div id="unans" class="small" style="margin-top:6px"></div></details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Announcements tab -->
+  <div id="tab-a" class="hidden">
+    <div class="layout">
+      <div class="card">
+        <h3>發布公告</h3>
+        <label>標題</label><input id="aTitle">
+        <label>內容</label><textarea id="aBody" rows="6"></textarea>
+        <div class="row" style="margin-top:10px"><div class="spacer"></div><button class="primary" id="aPost">發布</button></div>
+      </div>
+      <div id="aList"></div>
+    </div>
+  </div>
+
+  <!-- Students tab -->
+  <div id="tab-s" class="hidden"><div class="card"><div class="row" style="margin-bottom:8px"><span class="muted small">學生第一次掃 QR 加入後就會出現在這裡。</span><div class="spacer"></div><button id="loadCounts" class="small">計算作答題數</button></div><div id="sTable"></div></div></div>
+
+  <!-- Export tab -->
+  <div id="tab-x" class="hidden">
+    <div class="card" style="max-width:640px">
+      <h3>匯出</h3>
+      <p class="muted small">CSV 可以用 Excel 開啟（每一列是一筆學生作答）。JSON 是完整備份（含照片）。</p>
+      <div class="row"><button id="expCsv">下載 CSV</button><button id="expJson">下載 JSON</button></div>
+      <h3 style="margin-top:22px">課程設定</h3>
+      <label>課程名稱</label><input id="sName">
+      <label>學期</label><input id="sSem">
+      <div class="row" style="margin-top:12px"><button class="primary" id="saveCourse">儲存</button><div class="spacer"></div><button class="danger" id="delCourse">刪除課程</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Question editor -->
+<div id="qModal" class="modal hidden">
+  <div class="card">
+    <h3 id="qmTitle">新題目</h3>
+    <div class="row">
+      <div style="flex:1"><label>題型</label>
+        <select id="qmType">
+          <option value="single">單選題</option>
+          <option value="multi">複選題</option>
+          <option value="text">簡答題</option>
+          <option value="image">拍照上傳</option>
+        </select></div>
+      <div style="flex:1"><label>資料夾（選填）</label><input id="qmFolder" list="folders" placeholder="例如：第3週"><datalist id="folders"></datalist></div>
+    </div>
+    <label>題目</label><textarea id="qmText" rows="3"></textarea>
+    <label>題目圖片（選填）</label><input type="file" id="qmImg" accept="image/*">
+    <div class="row small"><img id="qmImgPrev" class="hidden" style="max-height:90px;border-radius:6px"><button class="ghost small hidden" id="qmImgDel">移除圖片</button></div>
+    <div id="qmOptsBox">
+      <label>選項（勾選＝正確答案，可不勾）</label>
+      <div id="qmOpts"></div>
+      <button class="small" id="qmAddOpt">＋ 選項</button>
+    </div>
+    <div class="row" style="margin-top:16px"><div class="spacer"></div><button id="qmCancel">取消</button><button class="primary" id="qmSave">儲存</button></div>
+  </div>
+</div>
+
+<div id="lightbox" class="modal lightbox hidden"><img></div>
+
+<script src="config.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script type="module" src="teacher.js"></script>
+</body>
+</html>
