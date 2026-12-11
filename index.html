@@ -46,6 +46,7 @@
   </div>
   <div class="tabs">
     <button data-tab="q" class="on">互動題目</button>
+    <button data-tab="r">點名</button>
     <button data-tab="a">公告／作業</button>
     <button data-tab="s">學生</button>
     <button data-tab="x">匯出與設定</button>
@@ -57,6 +58,17 @@
       <div class="row" style="margin-bottom:10px">
         <input id="qSearch" placeholder="搜尋題目…">
         <button class="primary" id="newQBtn" style="white-space:nowrap">＋ 新題目</button>
+        <button id="pickBtn" title="隨機抽點" style="white-space:nowrap">🎲 抽點</button>
+      </div>
+      <div class="row small" style="margin:-4px 2px 8px;gap:12px">
+        <a href="#" id="selToggle" class="muted">☑ 選取題目</a>
+        <a href="#" id="importBtn" class="muted">⇩ 從其他課程匯入</a>
+      </div>
+      <div id="bulkBar" class="bulkbar hidden">
+        <span class="small">已選 <b id="selN">0</b> 題</span><div class="spacer"></div>
+        <button class="small" id="bulkMove">移至資料夾…</button>
+        <button class="small" id="bulkCopy">匯出至其他課程…</button>
+        <button class="small danger" id="bulkDel">刪除</button>
       </div>
       <div id="qList" class="qlist"></div>
     </div>
@@ -90,6 +102,23 @@
   </div>
 
   <!-- Announcements tab -->
+  <!-- Roll call tab -->
+  <div id="tab-r" class="hidden">
+    <div class="layout">
+      <div>
+        <div class="card" style="margin-bottom:12px">
+          <h3>開始點名</h3>
+          <p class="muted small" style="margin:6px 0">按下後會出現 4 位數簽到碼，投影給學生，學生在手機「點名簽到」輸入。</p>
+          <div class="row small" style="gap:6px">超過 <input id="rcLate" type="number" min="0" max="180" value="10" style="width:64px"> 分鐘簽到算「遲到」</div>
+          <button class="primary" id="rcStart" style="width:100%;margin-top:10px;padding:10px">＋ 開始點名</button>
+        </div>
+        <div class="row" style="margin:4px 2px 6px"><b class="small muted">點名紀錄</b><div class="spacer"></div><button class="small" id="rcSummaryBtn">出席統計</button></div>
+        <div id="rcList" class="qlist"></div>
+      </div>
+      <div id="rcMain"><div class="card muted">左側按「＋ 開始點名」，或點選一次點名紀錄。</div></div>
+    </div>
+  </div>
+
   <div id="tab-a" class="hidden">
     <div class="layout">
       <div class="card">
@@ -110,12 +139,44 @@
     <div class="card" style="max-width:640px">
       <h3>匯出</h3>
       <p class="muted small">CSV 可以用 Excel 開啟（每一列是一筆學生作答）。JSON 是完整備份（含照片）。</p>
-      <div class="row"><button id="expCsv">下載 CSV</button><button id="expJson">下載 JSON</button></div>
+      <div class="row"><button id="expCsv">下載 CSV</button><button id="expJson">下載 JSON</button><button id="expRc">下載點名紀錄 CSV</button></div>
       <h3 style="margin-top:22px">課程設定</h3>
       <label>課程名稱</label><input id="sName">
       <label>學期</label><input id="sSem">
       <div class="row" style="margin-top:12px"><button class="primary" id="saveCourse">儲存</button><div class="spacer"></div><button class="danger" id="delCourse">刪除課程</button></div>
     </div>
+  </div>
+</div>
+
+<!-- 隨機抽點 -->
+<div id="pickModal" class="modal hidden">
+  <div class="card" style="width:min(720px,100%);text-align:center">
+    <div class="row"><h3>🎲 隨機抽點</h3><div class="spacer"></div><button class="ghost" id="pkClose">✕</button></div>
+    <div class="row wrap small" style="justify-content:center;gap:14px;margin:10px 0">
+      <label style="display:flex;gap:6px;align-items:center;margin:0">範圍
+        <select id="pkScope" style="width:auto"><option value="all">全部學生</option><option value="present">最近一次點名有到的</option></select></label>
+      <label style="display:flex;gap:6px;align-items:center;margin:0">一次抽 <input id="pkN" type="number" min="1" max="10" value="1" style="width:60px"> 人</label>
+      <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="pkNoRepeat" style="width:auto" checked> 不重複抽</label>
+    </div>
+    <div id="pkStage" class="pick-stage">準備好了嗎？</div>
+    <div class="row" style="justify-content:center;gap:10px;margin-top:14px">
+      <button class="primary" id="pkGo" style="padding:12px 40px;font-size:18px">抽！</button>
+      <button id="pkReset">重設</button>
+    </div>
+    <p class="small muted" id="pkInfo" style="margin-top:10px"></p>
+    <div id="pkHist" class="small" style="text-align:left;margin-top:8px"></div>
+  </div>
+</div>
+
+<!-- 匯出／匯入題目 -->
+<div id="xferModal" class="modal hidden">
+  <div class="card" style="width:min(620px,100%)">
+    <div class="row"><h3 id="xfTitle">匯出至其他課程</h3><div class="spacer"></div><button class="ghost" id="xfClose">✕</button></div>
+    <label>選擇課程</label>
+    <select id="xfCourse"></select>
+    <div id="xfQs" class="hidden" style="margin-top:10px;max-height:48vh;overflow:auto"></div>
+    <p class="small muted" id="xfHint"></p>
+    <div class="row" style="margin-top:12px"><div class="spacer"></div><button id="xfCancel">取消</button><button class="primary" id="xfGo">複製</button></div>
   </div>
 </div>
 
@@ -126,7 +187,7 @@
     <p class="muted" style="text-align:center">您可根據情境需求，選擇一種題型開始編輯</p>
     <div class="choose-grid">
       <div class="choose-card"><div class="ch-ic">☰</div><h3>課堂互動</h3>
-        <button data-new="single">單選題</button><button data-new="multi">多選題</button><button data-new="text">問答題</button><button data-new="image">拍照上傳</button></div>
+        <button data-new="single">單選題</button><button data-new="multi">多選題</button><button data-new="text">問答題</button><button data-new="image">拍照上傳</button><button data-new="survey">題組／問卷</button><button data-new="quick" class="quick-btn">⚡ 快問快答</button></div>
       <div class="choose-card"><div class="ch-ic">▤</div><h3>考試測驗</h3><button data-new="quiz">計分考卷</button></div>
       <div class="choose-card"><div class="ch-ic">👥</div><h3>分組報告</h3><button data-new="peer">同儕互評</button></div>
     </div>
@@ -144,6 +205,7 @@
           <option value="multi">複選題</option>
           <option value="text">簡答題</option>
           <option value="image">拍照上傳</option>
+          <option value="survey">題組／問卷</option>
           <option value="quiz">計分考卷</option>
           <option value="peer">同儕互評</option>
         </select></div>
@@ -159,9 +221,9 @@
     </div>
     <!-- 計分考卷 -->
     <div id="qzBox" class="hidden">
-      <label>考卷題目（單選／複選自動計分；問答題由老師評分）</label>
+      <label id="qzLabel">考卷題目（單選／複選自動計分；問答題由老師評分）</label>
       <div id="qzItems"></div>
-      <div class="row small" style="margin-top:6px"><button class="small" data-add="single">＋ 單選題</button><button class="small" data-add="multi">＋ 複選題</button><button class="small" data-add="text">＋ 問答題</button><div class="spacer"></div><span class="muted">滿分 <b id="qzTotal">0</b></span></div>
+      <div class="row small" style="margin-top:6px"><button class="small" data-add="single">＋ 單選題</button><button class="small" data-add="multi">＋ 複選題</button><button class="small" data-add="text">＋ 問答題</button><div class="spacer"></div><span class="muted qz-score-only">滿分 <b id="qzTotal">0</b></span></div>
     </div>
     <!-- 同儕互評 -->
     <div id="prBox" class="hidden">
@@ -170,11 +232,28 @@
         <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="2" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div></div>
       </div>
       <div class="row">
-        <div style="flex:2"><label>評分項目（一行一項）</label><textarea id="prCrit" rows="4"></textarea></div>
-        <div style="flex:1"><label>每項分數</label><select id="prMax"><option value="5">1–5 分</option><option value="10">1–10 分</option></select>
-          <label style="display:flex;gap:6px;align-items:center;margin-top:12px"><input type="checkbox" id="prComment" style="width:auto" checked> 寫評語</label></div>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="prComment" style="width:auto" checked> 開放評論（學生可以寫評語）</label>
       </div>
+      <label>互評項目</label>
+      <div id="prCritRows"></div>
+      <button class="small" id="prAddCrit">＋ 新增互評項目</button>
       <p class="small muted">學生先選自己的組別（不能評自己組），再為其他組評分。公布結果後，各組只看得到自己組的平均分數與匿名評語。</p>
+    </div>
+    <!-- 交卷規則／答題設定 -->
+    <div id="setBox" class="hidden setbox">
+      <label>交卷規則</label>
+      <div class="row wrap small" style="gap:16px">
+        <label class="inline"><input type="radio" name="lockRule" value="0" checked> 交卷後可以改答案，多次交卷</label>
+        <label class="inline"><input type="radio" name="lockRule" value="1"> 交卷一次就不能改答案</label>
+      </div>
+      <div id="orderSet">
+        <label>答題設定</label>
+        <div class="row wrap small" style="gap:16px">
+          <label class="inline"><input type="checkbox" id="setShuffleQ"> 題目隨機排序</label>
+          <label class="inline"><input type="checkbox" id="setShuffleO"> 選項隨機排序</label>
+          <label class="inline" id="anonWrap"><input type="checkbox" id="setAnon"> 匿名（老師端不顯示姓名）</label>
+        </div>
+      </div>
     </div>
     <div class="row" style="margin-top:16px"><div class="spacer"></div><button id="qmCancel">取消</button><button class="primary" id="qmSave">儲存</button></div>
   </div>

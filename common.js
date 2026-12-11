@@ -14,10 +14,11 @@ export { fb };
 export const $ = s => document.querySelector(s);
 export const $$ = s => [...document.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const TYPE_LABEL = { single: '單選題', multi: '複選題', text: '簡答題', image: '拍照上傳', quiz: '計分考卷', peer: '同儕互評' };
+export const TYPE_LABEL = { single: '單選題', multi: '複選題', text: '簡答題', image: '拍照上傳', quiz: '計分考卷', peer: '同儕互評', survey: '題組／問卷' };
 export const LETTERS = 'ABCDEFGHIJ';
 
 export function toast(msg, ms = 2400) {
+  document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div');
   t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t);

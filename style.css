@@ -168,3 +168,31 @@ th{color:var(--muted);font-weight:500;font-size:13px}
 .rank-table td,.rank-table th{text-align:center}.rank-table td:first-child,.rank-table th:first-child{text-align:left}
 body.present .rank-table{font-size:22px}
 .manual{width:64px;padding:4px 6px}
+
+/* 點名 */
+.rc-code{font-family:ui-monospace,monospace;font-size:72px;font-weight:800;letter-spacing:14px;color:var(--brand);line-height:1.1}
+.chip.late{background:#fef3c7;color:#b45309;border-color:#fde68a}
+.chip.abs{background:#fee2e2;color:var(--warn);border-color:#fecaca}
+body.present-rc #rcList,body.present-rc .layout>div:first-child{display:none!important}
+body.present-rc .rc-code{font-size:180px;letter-spacing:30px}
+body.present-rc #tab-r .layout{grid-template-columns:1fr}
+.rc-input{font-size:34px;letter-spacing:14px;text-align:center;font-family:ui-monospace,monospace;padding:10px}
+
+/* 隨機抽點 */
+.pick-stage{min-height:150px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;font-size:54px;font-weight:800;color:var(--brand);background:#f4faf8;border-radius:14px;padding:18px;line-height:1.15}
+.pick-stage.rolling{color:#9bb8b2}
+.pick-sid{font-size:22px;color:var(--muted);font-weight:500}
+
+/* 題庫 tools, settings */
+.bulkbar{display:flex;align-items:center;gap:6px;background:#eef6f4;border:1px solid #cfe6e1;border-radius:10px;padding:6px 8px;margin-bottom:8px}
+.qitem .selbox{width:auto;margin-right:6px}
+.setbox{border-top:1px dashed var(--line);margin-top:14px;padding-top:4px}
+label.inline{display:flex;gap:6px;align-items:center;margin:4px 0;color:var(--ink);font-size:14px}
+label.inline input{width:auto}
+.survey-mode .qz-pts,.survey-mode .qz-pts-label,.survey-mode .opt-row input[type=checkbox],.survey-mode .qz-score-only,.survey-mode .qz-correct-hint{display:none!important}
+.crit-edit{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:#fcfcfb}
+.crit-edit .row input,.crit-edit .row select{padding:6px 8px}
+.scale-lab{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:2px}
+.quick-btn{border-color:#d97706!important;color:#b45309}
+.xf-q{display:flex;gap:8px;align-items:flex-start;padding:6px 4px;border-bottom:1px solid var(--line)}
+.xf-q input{width:auto;margin-top:4px}
