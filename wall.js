@@ -16,24 +16,38 @@ const toLocal = v => { const d = toDate(v); if (!d) return ''; const z = new Dat
 
 // Column permissions. view: 'all' (everyone sees every work) | 'self' (students see only their own) | 'time' (everyone, between viewFrom and viewUntil)
 // Posting: open !== false, and before postUntil if set. ⭐ featured works are always visible to the class.
-export function wallSeen(w, now = Date.now()) {
+export const wallShown = w => w.show !== false;          // 👁 students can see this column at all
+export const wallReact = w => w.show !== false && w.react !== false;   // ❤️ students can like
+export const wallCmt = w => w.show !== false && w.cmt !== false;       // 💬 students can write comments
+export function wallSeen(w, now = Date.now()) {     // 👥 students can see classmates' works
+  if (w.show === false) return false;
   const v = w.view || 'all';
   if (v === 'time') { const f = ms(w.viewFrom), u = ms(w.viewUntil); return (!f || now >= f) && (!u || now <= u); }
   return v === 'all';
 }
-export function wallPostOpen(w, now = Date.now()) { if (w.open === false) return false; const u = ms(w.postUntil); return !u || now <= u; }
-function permChips(w, teacher) {
-  const now = Date.now(), v = w.view || 'all', po = wallPostOpen(w, now);
-  const post = !po ? '<span class="wchip off">🔒 已關閉張貼</span>' : w.postUntil ? `<span class="wchip">✏️ 張貼到 ${md(w.postUntil)}</span>` : '';
-  let see = '';
-  if (v === 'self') see = `<span class="wchip hide">🙈 ${teacher ? '學生只看到自己的' : '同學看不到彼此的作品'}</span>`;
-  if (v === 'time') {
-    const on = wallSeen(w, now), before = ms(w.viewFrom) && now < ms(w.viewFrom);
-    see = `<span class="wchip ${on ? 'pub' : 'hide'}">⏰ ${on ? '公開中' : before ? '尚未公開' : '公開已結束'}・${md(w.viewFrom) || '現在'}–${md(w.viewUntil) || '不限'}</span>`;
-  }
-  if (v === 'all' && teacher) see = '<span class="wchip pub">👀 全班可看</span>';
-  const pub = teacher && w.pub ? `<span class="wchip share">🔗 公開連結${w.pubStar ? '（只有⭐）' : ''}</span>` : '';
-  return post || see || pub ? `<div class="wchips">${post}${see}${pub}</div>` : '';
+export function wallPostOpen(w, now = Date.now()) { if (w.open === false || w.show === false) return false; const u = ms(w.postUntil); return !u || now <= u; }
+// teacher: Padlet-style permission switches, each on/off by itself, one tap to change
+const SWITCHES = [
+  ['show', '👁', '學生看得到這個欄位', '學生看不到'],
+  ['view', '👥', '看得到同學的作品', '只看到自己的'],
+  ['open', '✏️', '學生可以張貼', '不能張貼'],
+  ['react', '❤️', '學生可以按讚', '不能按讚'],
+  ['cmt', '💬', '學生可以留言', '不能留言'],
+];
+const swOn = (w, k) => k === 'view' ? wallSeen({ ...w, show: true }) : w[k] !== false && !(k === 'open' && !wallPostOpen({ ...w, show: true }));
+function permBar(w) {
+  const shown = w.show !== false;
+  return `<div class="wsw-bar">${SWITCHES.map(([k, ic, on, off]) => {
+    const v = swOn(w, k), dim = k !== 'show' && !shown;
+    return `<button class="wsw ${v ? 'on' : ''} ${dim ? 'dim' : ''}" data-sw="${k}" title="${on}（點一下切換）"><span class="wsw-k"></span>${ic} ${v ? on : off}</button>`;
+  }).join('')}${w.pub ? `<span class="wchip share">🔗 公開連結${w.pubStar ? '（只有⭐）' : ''}</span>` : ''}</div>`;
+}
+async function flipSwitch(W, w, k) {
+  const v = swOn(w, k);
+  const d = k === 'view' ? { view: v ? 'self' : 'all', viewFrom: null, viewUntil: null }
+    : k === 'open' ? { open: !v, postUntil: null } : { [k]: !v };
+  const msg = { show: ['👁 學生看不到這個欄位了', '👁 學生看得到這個欄位了'], view: ['👥 學生只看到自己的作品', '👥 學生看得到同學的作品'], open: ['✏️ 已關閉張貼', '✏️ 已開放張貼'], react: ['❤️ 已關閉按讚', '❤️ 已開放按讚'], cmt: ['💬 已關閉留言', '💬 已開放留言'] }[k];
+  try { await updateDoc(ref(W, 'walls', w.id), d); toast(msg[v ? 0 : 1]); } catch (err) { console.error(err); toast('儲存失敗'); }
 }
 
 // 🔗 公開分享連結: a page anyone can open without signing in (for a chairman, a conference demo…)
@@ -86,36 +100,6 @@ export function renderPublic(el, P) {   // P = { walls, posts, courseName }
   el.querySelectorAll('img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
 }
 
-// ⚙️ 權限設定 (teacher)
-function permDialog(W, w) {
-  const o = document.createElement('div'); o.className = 'modal wperm';
-  const pv = w.open === false ? 'closed' : w.postUntil ? 'until' : 'open', vv = w.view || 'all';
-  const soon = new Date(Date.now() + 2 * 3600e3);
-  o.innerHTML = `<div class="card" style="max-width:480px">
-    <h3>⚙️ 權限設定：${esc(w.title)}</h3>
-    <div class="wp-h">學生張貼</div>
-    <label class="wp-r"><input type="radio" name="wp" value="open" ${pv === 'open' ? 'checked' : ''}> 開放</label>
-    <label class="wp-r"><input type="radio" name="wp" value="until" ${pv === 'until' ? 'checked' : ''}> 開放到 <input type="datetime-local" id="wpU" value="${toLocal(w.postUntil) || toLocal(soon)}"></label>
-    <label class="wp-r"><input type="radio" name="wp" value="closed" ${pv === 'closed' ? 'checked' : ''}> 關閉</label>
-    <div class="wp-h">同學能不能看到彼此的作品</div>
-    <label class="wp-r"><input type="radio" name="wv" value="all" ${vv === 'all' ? 'checked' : ''}> 👀 公開：全班都看得到</label>
-    <label class="wp-r"><input type="radio" name="wv" value="self" ${vv === 'self' ? 'checked' : ''}> 🙈 不公開：學生只看到自己的</label>
-    <label class="wp-r"><input type="radio" name="wv" value="time" ${vv === 'time' ? 'checked' : ''}> ⏰ 限時公開</label>
-    <div class="wp-time">從 <input type="datetime-local" id="wvF" value="${toLocal(w.viewFrom) || toLocal(new Date())}"> 到 <input type="datetime-local" id="wvU" value="${toLocal(w.viewUntil) || toLocal(soon)}"></div>
-    <p class="small muted" style="margin-top:10px">老師永遠看得到全部。不公開或限時結束後，學生只看到自己的作品和 ⭐ 精選作品（在作品的 ⋮ 選「⭐ 精選」）。</p>
-    <div class="row" style="gap:8px;margin-top:14px"><div class="spacer"></div><button data-x>取消</button><button class="primary" data-ok style="padding:9px 28px">儲存</button></div></div>`;
-  document.body.appendChild(o);
-  const close = () => o.remove();
-  o.onclick = e => { if (e.target === o) close(); };
-  o.querySelector('[data-x]').onclick = close;
-  o.querySelector('[data-ok]').onclick = async () => {
-    const val = n => o.querySelector(`input[name=${n}]:checked`).value, ts = id => { const x = o.querySelector(id).value; return x ? Timestamp.fromDate(new Date(x)) : null; };
-    const p = val('wp'), v = val('wv'), d = { open: p !== 'closed', postUntil: p === 'until' ? ts('#wpU') : null, view: v, viewFrom: v === 'time' ? ts('#wvF') : null, viewUntil: v === 'time' ? ts('#wvU') : null };
-    if (p === 'until' && !d.postUntil) return toast('請選張貼截止時間');
-    if (v === 'time' && (!d.viewUntil || (d.viewFrom && ms(d.viewFrom) >= ms(d.viewUntil)))) return toast('公開結束時間要晚於開始時間');
-    try { await updateDoc(ref(W, 'walls', w.id), d); toast('已儲存權限'); close(); } catch (err) { console.error(err); toast('儲存失敗'); }
-  };
-}
 
 // W = { cid, me: {uid, studentId, name}, teacher, walls, posts, likes, cmts, ui: {open:Set, form, menu}, refresh }
 export function renderWall(el, W) {
@@ -134,31 +118,33 @@ export function renderWall(el, W) {
       ${p.image ? `<img class="wc-img" src="${p.image}" loading="lazy" data-lb>` : ''}
       ${link ? `<a class="wc-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${yt ? `<img src="https://img.youtube.com/vi/${yt}/hqdefault.jpg" alt="" loading="lazy">` : ''}<span>🔗 ${esc(host(link))}</span></a>` : ''}
       ${p.text ? `<div class="wc-text">${esc(p.text)}</div>` : ''}
-      <div class="wc-foot">
+      ${(() => { const wl = W.walls.find(x => x.id === p.wid) || {}, okL = W.teacher || wallReact(wl), okC = W.teacher || wallCmt(wl);
+        return okL || okC ? `<div class="wc-foot">${okL ? `
         <button class="wc-react ${myL && myL.e === 'heart' ? 'on' : ''}" data-like="heart">❤️ ${L.filter(l => l.e === 'heart').length || ''}</button>
-        <button class="wc-react ${myL && myL.e === 'clap' ? 'on' : ''}" data-like="clap">👏 ${L.filter(l => l.e === 'clap').length || ''}</button>
-        <div class="spacer"></div><button class="wc-react" data-cm>💬 ${C.length}</button></div>
-      ${ui.open.has(p.id) ? `<div class="wc-cmts">${C.map(c => `<div class="wc-c"><b>${esc(c.name)}${c.teacher ? '（老師）' : ''}</b> <span class="small muted">${fmtTime(c.at)}</span>
+        <button class="wc-react ${myL && myL.e === 'clap' ? 'on' : ''}" data-like="clap">👏 ${L.filter(l => l.e === 'clap').length || ''}</button>` : ''}
+        <div class="spacer"></div>${okC ? `<button class="wc-react" data-cm>💬 ${C.length}</button>` : ''}</div>` : ''; })()}
+      ${ui.open.has(p.id) && (W.teacher || wallCmt(W.walls.find(x => x.id === p.wid) || {})) ? `<div class="wc-cmts">${C.map(c => `<div class="wc-c"><b>${esc(c.name)}${c.teacher ? '（老師）' : ''}</b> <span class="small muted">${fmtTime(c.at)}</span>
           ${c.uid === W.me.uid || W.teacher ? `<a href="#" class="small muted" data-cdel="${c.id}">刪除</a>` : ''}<div>${esc(c.text)}</div></div>`).join('')}
         <div class="row" style="gap:6px;margin-top:6px"><input class="wc-cin" placeholder="新增留言…" maxlength="500"><button class="small primary" data-csend>送出</button></div></div>` : ''}
     </div>`;
   };
-  el.innerHTML = (W.teacher ? '' : walls.length ? '' : '<div class="empty"><div class="empty-ic">🖼️</div><h3>還沒有作品牆</h3><p class="small muted">老師建立欄位後，就可以在這裡分享作品</p></div>') +
-    `<div class="wall-board">${walls.map(w => {
+  el.innerHTML = (W.teacher ? '' : walls.some(wallShown) ? '' : `<div class="empty"><div class="empty-ic">🖼️</div><h3>${walls.length ? '老師目前沒有開放作品牆' : '還沒有作品牆'}</h3><p class="small muted">${walls.length ? '老師開放後，就會出現在這裡' : '老師建立欄位後，就可以在這裡分享作品'}</p></div>`) +
+    `<div class="wall-board">${walls.filter(w => W.teacher || wallShown(w)).map(w => {
       const posts = W.posts.filter(p => p.wid === w.id).sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || byTime(a, b)), open = wallPostOpen(w);
       const canPost = W.teacher || open, hidden = !W.teacher && !wallSeen(w);
-      return `<div class="wcol" data-wid="${w.id}">
+      const off = W.teacher && w.show === false;
+      return `<div class="wcol ${off ? 'wcol-off' : ''}" data-wid="${w.id}">
         <div class="wcol-head"><b>${esc(w.title)}</b><div class="spacer"></div>
-          ${W.teacher ? `<div class="dd"><button class="ghost wc-more" data-cmore>⋮</button><div class="dd-menu right hidden"><button data-colact="perm">⚙️ 權限設定</button><button data-colact="share">🔗 公開分享連結</button><button data-colact="rename">重新命名</button><button data-colact="toggle">${w.open !== false ? '關閉張貼' : '開放張貼'}</button><button data-colact="left">← 往左移</button><button data-colact="right">往右移 →</button><button data-colact="del">刪除欄位</button></div></div>` : ''}</div>
-        ${permChips(w, W.teacher)}
+          ${W.teacher ? `<div class="dd"><button class="ghost wc-more" data-cmore>⋮</button><div class="dd-menu right hidden"><button data-colact="share">🔗 公開分享連結</button><button data-colact="rename">重新命名</button><button data-colact="left">← 往左移</button><button data-colact="right">往右移 →</button><button data-colact="del">刪除欄位</button></div></div>` : ''}</div>
+        ${W.teacher ? permBar(w) : ''}
         ${W.teacher && W.roster ? (() => {
           const done = new Set(posts.filter(p => !p.teacher).map(p => p.studentId)), n = W.roster.filter(r => done.has(r.studentId)).length;
           return `<button class="wcol-stat" data-stat>已張貼 <b>${n}</b> / ${W.roster.length} ${ui.stat === w.id ? '▴' : '▾'}</button>` +
             (ui.stat === w.id ? `<div class="wcol-roster"><div class="small muted"><i class="dot-a"></i> 已張貼　<i class="dot-n"></i> 未張貼</div>${W.roster.map(r => `<span class="${done.has(r.studentId) ? 'did' : ''}" title="${esc(r.studentId)}">${esc(r.name)}</span>`).join('') || '<span class="muted">還沒有學生</span>'}</div>` : '');
         })() : ''}
-        ${canPost ? `<button class="wcol-add" data-add>＋</button>` : '<div class="small muted" style="text-align:center;padding:6px">已關閉張貼</div>'}
+        ${canPost ? `<button class="wcol-add" data-add>＋</button>` : '<div class="wcol-note">✏️ 老師目前關閉張貼</div>'}
         ${ui.form && ui.form.wid === w.id && !ui.form.pid ? formHTML(W, w.id) : ''}
-        ${hidden ? '<div class="wcol-note">🙈 同學的作品目前不公開<br>你的作品只有你和老師看得到</div>' : ''}
+        ${hidden ? '<div class="wcol-note">👥 老師目前關閉「看同學的作品」<br>你只看得到自己的作品</div>' : ''}
         ${posts.map(card).join('')}
       </div>`;
     }).join('')}</div>`;
@@ -187,13 +173,12 @@ function bind(el, W, walls) {
     const w = walls.find(x => x.id === col.dataset.wid);
     const add = col.querySelector('[data-add]'); if (add) add.onclick = () => { ui.form = { wid: w.id }; W.refresh(); };
     const st = col.querySelector('[data-stat]'); if (st) st.onclick = () => { ui.stat = ui.stat === w.id ? null : w.id; W.refresh(); };
+    col.querySelectorAll('[data-sw]').forEach(b => b.onclick = e => { e.stopPropagation(); b.disabled = true; flipSwitch(W, w, b.dataset.sw); });
     col.querySelectorAll('[data-colact]').forEach(b => b.onclick = async e => {
       e.stopPropagation(); closeMenus(); const a = b.dataset.colact;
       try {
-        if (a === 'perm') return permDialog(W, w);
         if (a === 'share') return shareDialog(W, w);
         if (a === 'rename') { const t = (prompt('欄位名稱', w.title) || '').trim(); if (t) await updateDoc(ref(W, 'walls', w.id), { title: t.slice(0, 80) }); }
-        if (a === 'toggle') await updateDoc(ref(W, 'walls', w.id), w.open === false ? { open: true, postUntil: null } : { open: false });
         if (a === 'left' || a === 'right') {
           const i = walls.indexOf(w), j = a === 'left' ? i - 1 : i + 1; if (j < 0 || j >= walls.length) return;
           const order = walls.map(x => x.id); [order[i], order[j]] = [order[j], order[i]];
@@ -254,7 +239,7 @@ function bind(el, W, walls) {
         else await setDoc(ref(W, 'wlikes', id), { pid: p.id, uid: W.me.uid, e: b.dataset.like });
       } catch (err) { console.error(err); toast('無法按讚'); }
     });
-    c.querySelector('[data-cm]').onclick = () => { ui.open.has(p.id) ? ui.open.delete(p.id) : ui.open.add(p.id); W.refresh(); };
+    const cmb = c.querySelector('[data-cm]'); if (cmb) cmb.onclick = () => { ui.open.has(p.id) ? ui.open.delete(p.id) : ui.open.add(p.id); W.refresh(); };
     const send = c.querySelector('[data-csend]');
     if (send) {
       const inp = c.querySelector('.wc-cin');
