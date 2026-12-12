@@ -39,9 +39,13 @@ $('#loginBtn').onclick = async () => {
   catch (e) { $('#loginErr').textContent = '登入失敗：' + (e.code || e.message); }
 };
 $('#logoutBtn').onclick = () => { location.hash = ''; fb.signOut(auth); };
+// Teacher accounts (keep the same as teacherEmails() in firestore.rules).
+// Anyone else who signs in here is a student: send them to the student page, already signed in.
+const TEACHERS = ['cc36@gm.cnu.edu.tw', 'chingtw2006@gmail.com', ...(window.YUVIO_TEACHERS || [])];
 fb.onAuthStateChanged(auth, u => {
   user = u && !u.isAnonymous ? u : null;
   if (!user) { closeCourse(); show('vLogin'); $('#crumb').textContent = ''; return; }
+  if (!TEACHERS.includes((user.email || '').toLowerCase())) { location.replace('s.html' + location.search); return; }
   route();
 });
 
