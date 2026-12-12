@@ -99,6 +99,7 @@ $('#backBtn').onclick = () => location.hash = '';
 // ---------- open course (live listeners) ----------
 function closeCourse() { unsub.forEach(f => f()); unsub = []; if (unsubAns) unsubAns(); unsubAns = null; if (unsubChk) unsubChk(); unsubChk = null; C = null; counts = null; RC = []; RCK = {}; CHK = []; CHK_ALL = []; selRc = null; rcSummary = null; TOP = []; POSTS = []; selTop = null; HW = []; SUBS = []; AGR = {}; selHw = null; if (unsubSubs) unsubSubs(); unsubSubs = null; editingHw = null; STATS = null; }
 async function openCourse(cid) {
+  firstQSnap = true; curFolder = null; CNT = {}; cntAt = {}; selMode = false; selSet = new Set(); lastSaved = null;
   if (C && C.id === cid) return;
   closeCourse();
   const s = await getDoc(doc(db, 'courses', cid)).catch(fail);
@@ -113,10 +114,10 @@ async function openCourse(cid) {
   ['#code0', '#code1'].forEach(x => $(x).textContent = C.code);
   ['#url0', '#url1'].forEach(x => $(x).textContent = url);
   renderHeader();
-  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; renderHeader(); renderDisc(); renderGroups(); renderStudents(); syncCount(); } }, fail));
+  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; renderHeader(); renderQList(); renderDisc(); renderGroups(); renderStudents(); syncCount(); } }, fail));
   unsub.push(onSnapshot(col('questions'), snap => {
     Q = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.createdAt) || 0) - (toDate(b.createdAt) || 0));
-    if (!selQ) { const live = Q.find(q => q.status === 'live'); if (live) selectQ(live.id); }
+    if (firstQSnap) { firstQSnap = false; if (!selQ) { const live = Q.find(q => q.status === 'live'); if (live) selectQ(live.id); } }
     renderQList(); renderDetail();
   }, fail));
   unsub.push(onSnapshot(col('keys'), snap => { KEYS = {}; KEYX = {}; snap.docs.forEach(d => { KEYS[d.id] = d.data().correct || []; KEYX[d.id] = d.data(); }); renderDetail(); }, fail));
@@ -147,7 +148,7 @@ function studentList() {
   const by = {}, dropped = new Set((C && C.dropped) || []);
   Object.entries(STU).forEach(([uid, s]) => {
     if (dropped.has(s.studentId)) return;
-    const x = (by[s.studentId] = by[s.studentId] || { studentId: s.studentId, name: s.name, uids: [], lastSeen: s.lastSeen, joinedAt: s.joinedAt });
+    const x = (by[s.studentId] = by[s.studentId] || { studentId: s.studentId, name: s.name, email: s.email || '', uids: [], lastSeen: s.lastSeen, joinedAt: s.joinedAt });
     x.uids.push(uid);
     if ((toDate(s.lastSeen) || 0) > (toDate(x.lastSeen) || 0)) x.lastSeen = s.lastSeen;
   });
@@ -169,34 +170,158 @@ function renderAll() {
   renderQList(); renderDetail(); renderAnns(); renderStudents(); renderRc(); renderDisc(); renderHw(); renderGroups();
 }
 
-// ---------- question list ----------
+// ---------- question bank (Zuvio style: folders card + question cards) ----------
+let firstQSnap = true, curFolder = null, CNT = {}, cntAt = {}, flashId = null, lastSaved = null;
+const folderNames = () => [...new Set([...((C && C.folders) || []), ...Q.map(q => q.folder).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true }));
 $('#qSearch').oninput = renderQList;
+function loadCounts(list) {
+  const now = Date.now();
+  list.forEach(q => {
+    if (q.id === selQ) { CNT[q.id] = ANS.length; return; }
+    if (cntAt[q.id] && (q.status !== 'live' || now - cntAt[q.id] < 15000) && !(q.status !== 'live' && cntAt[q.id] < (toDate(q.closedAt) || 0))) return;
+    cntAt[q.id] = now;
+    fb.getCountFromServer(query(col('answers'), where('questionId', '==', q.id)))
+      .then(r => { const n = r.data().count; if (CNT[q.id] !== n) { CNT[q.id] = n; renderQList(); } }).catch(e => console.error(e));
+  });
+}
+setInterval(() => { if (C && tab === 'q' && !selQ && Q.some(q => q.status === 'live')) loadCounts(Q.filter(q => q.status === 'live')); }, 15000);
+function qCardHTML(q, showFolder) {
+  const live = q.status === 'live';
+  const st = live ? '<span class="pill live">● 作答中</span>' : q.status === 'closed' ? '<span class="pill closed">已結束</span>' : '';
+  const box = selMode ? `<input type="checkbox" class="selbox" data-sel="${q.id}" ${selSet.has(q.id) ? 'checked' : ''}>` : '';
+  const more = [['open', '📊 查看結果'], ['edit', '✏️ 編輯'], ['dup', '⧉ 複製'], ['move', '📁 移至資料夾'], [q.showResult ? 'hide' : 'reveal', q.showResult ? '🙈 隱藏學生端結果' : '📢 公布結果給學生'], ['reset', '🧹 清除作答'], ['del', '🗑 刪除']]
+    .map(([a, l]) => `<button data-qa="${a}" class="${a === 'del' || a === 'reset' ? 'danger' : ''}">${l}</button>`).join('');
+  return `<div class="qcard ${live ? 'is-live' : ''} ${flashId === q.id ? 'flash' : ''}" data-id="${q.id}"${lastSaved === q.id ? ' data-last' : ''}>
+    <div class="qc-side">
+      <button class="qc-btn ${live ? 'stop' : ''}" data-qa="${live ? 'stop' : 'start'}"><span class="ic">${live ? '■' : '▶'}</span>${live ? '結束作答' : '開放作答'}</button>
+      <button class="qc-btn" data-qa="open"><span class="ic">📊</span>結果</button>
+    </div>
+    <div class="qc-main">
+      <div class="qc-head">${box}<b>${TYPE_LABEL[q.type]}</b>${st}${showFolder && q.folder ? `<span class="small muted">📁 ${esc(q.folder)}</span>` : ''}<div class="spacer"></div>
+        <span class="qc-n">👤 已作答：${CNT[q.id] ?? '…'} 人</span>
+        <div class="dd"><button class="qc-more" data-more>☰ 更多</button><div class="dd-menu right hidden">${more}</div></div></div>
+      <div class="qc-body" data-qa="${selMode ? 'sel' : 'open'}">${esc(q.title)}${q.image ? ' <span class="muted small">🖼</span>' : ''}</div>
+    </div></div>`;
+}
 function renderQList() {
   if (!C) return;
   const s = $('#qSearch').value.trim().toLowerCase();
-  const groups = {};
-  Q.filter(q => !s || (q.title + (q.folder || '')).toLowerCase().includes(s)).forEach(q => (groups[q.folder || '未分類'] = groups[q.folder || '未分類'] || []).push(q));
-  $('#qList').innerHTML = Object.entries(groups).map(([f, list]) => `<div class="folder">${esc(f)}</div>` + list.map(q => {
-    const st = q.status === 'live' ? '<span class="pill live">作答中</span>' : q.status === 'closed' ? '<span class="pill closed">已結束</span>' : '';
-    const box = selMode ? `<input type="checkbox" class="selbox" ${selSet.has(q.id) ? 'checked' : ''}>` : '';
-    return `<div class="qitem ${q.id === selQ && !selMode ? 'on' : ''}" data-id="${q.id}"><div class="row small muted" style="gap:6px">${box}${TYPE_LABEL[q.type]} ${st}</div><div class="t">${esc(q.title)}</div></div>`;
-  }).join('')).join('') || '<p class="muted small">沒有題目</p>';
-  $$('#qList .qitem').forEach(el => el.onclick = () => {
-    if (!selMode) return selectQ(el.dataset.id);
-    const id = el.dataset.id; selSet.has(id) ? selSet.delete(id) : selSet.add(id); renderQList();
+  const folders = folderNames();
+  let html = '', shown;
+  if (s) {
+    shown = Q.filter(q => (q.title + (q.folder || '')).toLowerCase().includes(s));
+    html = `<div class="crumb-line small muted">搜尋「${esc(s)}」：${shown.length} 題</div>` + (shown.map(q => qCardHTML(q, true)).join('') || '<p class="muted">找不到題目</p>');
+    $('#crumb').classList.add('hidden');
+  } else if (curFolder) {
+    shown = Q.filter(q => q.folder === curFolder);
+    $('#crumb').classList.remove('hidden');
+    $('#crumb').innerHTML = `<a href="#" data-crumb>課程題庫</a><span class="muted">›</span><b>📁 ${esc(curFolder)}</b><span class="small muted">${shown.length} 題</span><div class="spacer"></div>
+      <button class="small ghost" id="fRename">重新命名</button><button class="small ghost danger" id="fDel">刪除資料夾</button>`;
+    html = shown.map(q => qCardHTML(q)).join('') || `<div class="empty-bank">這個資料夾還沒有題目。<br>按「＋ 新增題目」會直接建在這裡，或用「搬移題目」把題目移進來。</div>`;
+  } else {
+    shown = Q.filter(q => !q.folder);
+    $('#crumb').classList.add('hidden');
+    const cnt = f => Q.filter(q => q.folder === f).length;
+    html = `<div class="fcard"><div class="fc-head"><span>📁 資料夾</span><div class="spacer"></div><span>📚 題目數：${Q.length} 題</span></div>
+      ${folders.length ? folders.map(f => `<div class="fc-row" data-f="${esc(f)}"><span>📁 ${esc(f)}</span><div class="spacer"></div><span class="small muted">${cnt(f)} 題</span><span class="muted">›</span></div>`).join('')
+        : '<div class="fc-row muted small" style="cursor:default">還沒有資料夾，按上方「📁 新增資料夾」建立。</div>'}</div>`;
+    html += (shown.length && folders.length ? '<div class="crumb-line small muted">未分類題目</div>' : '') + shown.map(q => qCardHTML(q)).join('');
+    if (!Q.length) html += '<div class="empty-bank">還沒有題目，按左上「＋ 新增題目」開始出題。</div>';
+  }
+  $('#qList').innerHTML = html;
+  loadCounts(shown || []);
+  // wire up
+  $$('#qList .fc-row[data-f]').forEach(el => el.onclick = () => { curFolder = el.dataset.f; renderQList(); });
+  const cr = $('#crumb [data-crumb]'); if (cr) cr.onclick = e => { e.preventDefault(); curFolder = null; renderQList(); };
+  if ($('#fRename')) $('#fRename').onclick = () => renameFolder(curFolder);
+  if ($('#fDel')) $('#fDel').onclick = () => deleteFolder(curFolder);
+  $$('#qList .qcard').forEach(card => {
+    const q = Q.find(x => x.id === card.dataset.id);
+    card.querySelectorAll('[data-qa]').forEach(b => b.onclick = e => { e.stopPropagation(); closeMenus(); cardAction(q, b.dataset.qa).catch(fail); });
+    const mb = card.querySelector('[data-more]');
+    mb.onclick = e => { e.stopPropagation(); const m = mb.nextElementSibling, was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); };
+    const sb = card.querySelector('.selbox'); if (sb) sb.onclick = e => { e.stopPropagation(); toggleSel(q.id); };
   });
   $('#bulkBar').classList.toggle('hidden', !selMode);
   $('#selN').textContent = selSet.size;
-  $('#selToggle').textContent = selMode ? '✕ 取消選取' : '☑ 選取題目';
-  $('#folders').innerHTML = [...new Set(Q.map(q => q.folder).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('');
+  $('#folders').innerHTML = folderNames().map(f => `<option value="${esc(f)}">`).join('');
+  if (flashId) { const el = $(`#qList .qcard[data-id="${flashId}"]`); if (el) el.scrollIntoView({ block: 'center' }); flashId = null; }
 }
+function toggleSel(id) { selSet.has(id) ? selSet.delete(id) : selSet.add(id); renderQList(); }
+function closeMenus() { $$('.dd-menu').forEach(m => m.classList.add('hidden')); }
+document.addEventListener('click', e => { if (!e.target.closest('.dd')) closeMenus(); });
+async function cardAction(q, act) {
+  if (!q) return;
+  if (act === 'sel') return toggleSel(q.id);
+  if (act === 'open') return selectQ(q.id);
+  if (act === 'move') {
+    const f = await pickFolder(`把「${q.title.slice(0, 20)}」移到…`, q.folder || '');
+    if (f === null) return;
+    await ensureFolder(f); await updateDoc(dref('questions', q.id), { folder: f }); toast(f ? `已移到「${f}」` : '已移到未分類'); return;
+  }
+  if (act === 'reveal' || act === 'hide') { if (q.id !== selQ) { selectQ(q.id); await new Promise(r => setTimeout(r, 600)); } }
+  await qAction(q, act);
+  if (act === 'dup') { selectQ(null); }
+}
+// folders are kept on the course doc (C.folders) so empty folders exist too
+async function ensureFolder(f) { if (f && !(C.folders || []).includes(f)) await updateDoc(doc(db, 'courses', C.id), { folders: [...(C.folders || []), f] }); }
+$('#newFolderBtn').onclick = async () => {
+  const f = (prompt('新資料夾名稱（例：Unit 1、期中考、第3週）') || '').trim().slice(0, 100);
+  if (!f) return;
+  if (folderNames().includes(f)) { curFolder = f; renderQList(); return toast('資料夾已存在，已開啟'); }
+  try { await ensureFolder(f); curFolder = f; $('#qSearch').value = ''; renderQList(); toast(`已建立資料夾「${f}」`); } catch (e) { fail(e); }
+};
+async function renameFolder(f) {
+  const n = (prompt('資料夾新名稱', f) || '').trim().slice(0, 100);
+  if (!n || n === f) return;
+  try {
+    const b = writeBatch(db);
+    Q.filter(q => q.folder === f).forEach(q => b.update(dref('questions', q.id), { folder: n }));
+    b.update(doc(db, 'courses', C.id), { folders: [...new Set([...(C.folders || []).filter(x => x !== f), n])] });
+    await b.commit(); curFolder = n; toast('已重新命名');
+  } catch (e) { fail(e); }
+}
+async function deleteFolder(f) {
+  const n = Q.filter(q => q.folder === f).length;
+  if (!confirm(n ? `刪除資料夾「${f}」？\n裡面的 ${n} 題會移到「未分類」（題目不會刪除）。` : `刪除空資料夾「${f}」？`)) return;
+  try {
+    const b = writeBatch(db);
+    Q.filter(q => q.folder === f).forEach(q => b.update(dref('questions', q.id), { folder: '' }));
+    b.update(doc(db, 'courses', C.id), { folders: (C.folders || []).filter(x => x !== f) });
+    await b.commit(); curFolder = null; toast('已刪除資料夾');
+  } catch (e) { fail(e); }
+}
+// folder picker modal → resolves to folder name ('' = 未分類) or null (cancel)
+function pickFolder(title, current) {
+  return new Promise(res => {
+    const m = $('#folderModal'); m.classList.remove('hidden');
+    $('#fmTitle').textContent = title; $('#fmNew').value = '';
+    $('#fmList').innerHTML = [['', '（未分類）'], ...folderNames().map(f => [f, '📁 ' + f])]
+      .map(([v, l]) => `<button class="fm-item ${v === current ? 'on' : ''}" data-v="${esc(v)}">${esc(l)}</button>`).join('');
+    const done = v => { m.classList.add('hidden'); res(v); };
+    $$('#fmList [data-v]').forEach(b => b.onclick = () => done(b.dataset.v));
+    $('#fmGo').onclick = () => { const v = $('#fmNew').value.trim().slice(0, 100); if (v) done(v); else toast('請輸入資料夾名稱'); };
+    $('#fmClose').onclick = () => done(null);
+  });
+}
+$('#moveMenuBtn').onclick = e => { e.stopPropagation(); const m = $('#moveMenu'), was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); };
+$('#backBank').onclick = () => selectQ(null);
+$('#qrBig').onclick = () => {
+  const o = document.createElement('div'); o.className = 'qr-big';
+  o.innerHTML = `<img src="${$('#qrImg0').src}"><div class="joincode">${esc(C.code)}</div><div class="muted">${esc($('#url0').textContent)}</div><div class="small muted">點一下關閉</div>`;
+  o.onclick = () => o.remove(); document.body.appendChild(o);
+};
+$('#selAllBtn').onclick = () => { $$('#qList .qcard').forEach(c => selSet.add(c.dataset.id)); renderQList(); };
+$('#selCancel').onclick = () => { selMode = false; selSet = new Set(); renderQList(); };
 function selectQ(id) {
   selQ = id; ANS = [];
   if (unsubAns) unsubAns();
   unsubAns = id ? onSnapshot(query(col('answers'), where('questionId', '==', id)), snap => {
     ANS = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.at) || Date.now()) - (toDate(b.at) || Date.now()));
-    renderDetail(); syncStats();
+    CNT[id] = ANS.length; renderDetail(); syncStats();
   }, fail) : null;
+  $('#qBank').classList.toggle('hidden', !!id); $('#qMain').classList.toggle('hidden', !id);
+  if (!id) window.scrollTo(0, 0);
   renderQList(); renderDetail();
 }
 function countsFor(q, ans) { return (q.options || []).map((_, i) => ans.filter(a => (a.choice || []).includes(i)).length); }
@@ -260,7 +385,7 @@ function syncStats() {
 function renderDetail() {
   if (!C) return;
   const q = Q.find(x => x.id === selQ);
-  $('#qEmpty').classList.toggle('hidden', !!q);
+  $('#qBank').classList.toggle('hidden', !!q); $('#qMain').classList.toggle('hidden', !q);
   $('#qDetail').classList.toggle('hidden', !q);
   if (!q) return;
   const correct = KEYS[q.id] || [];
@@ -440,7 +565,7 @@ function openEditor(q, preset) {
   else ['內容', '表達', '創意', '時間掌控'].forEach(c => addCrit({ name: c }));
   $('#prComment').checked = q && q.type === 'peer' ? !!q.comment : true;
   $('#prUseRoster').checked = !!(q && q.type === 'peer' && q.roster);
-  $('#qmFolder').value = q ? (q.folder || '') : ($('#qmFolder').value || '');
+  $('#qmFolder').value = q ? (q.folder || '') : (curFolder || '');
   $('#qmText').value = q ? q.title : '';
   $('#qmImg').value = '';
   setImgPrev(q && q.image);
@@ -569,19 +694,21 @@ $('#qmSave').onclick = async () => {
       b.update(doc(db, 'courses', C.id), { currentQ: id });
     }
     await b.commit();
-    $('#qModal').classList.add('hidden'); selectQ(id);
+    $('#qModal').classList.add('hidden');
+    if (quickStart || (editing && selQ === id)) selectQ(id);
+    else { curFolder = data.folder || null; $('#qSearch').value = ''; flashId = lastSaved = id; selectQ(null); toast(editing ? '已儲存' : `已新增到「${data.folder || '課程題庫'}」，按 ▶ 開放作答 開始`); }
   } catch (e) { fail(e); }
 };
 
 // ---------- 題庫 tools: select / move / copy between courses ----------
-$('#selToggle').onclick = e => { e.preventDefault(); selMode = !selMode; selSet = new Set(); renderQList(); };
+$('#selToggle').onclick = e => { e.preventDefault(); closeMenus(); selMode = true; selSet = new Set(); renderQList(); toast('點題目或勾選方塊來選取'); };
 $('#bulkMove').onclick = async () => {
   if (!selSet.size) return toast('請先勾選題目');
-  const existing = [...new Set(Q.map(q => q.folder).filter(Boolean))];
-  const f = prompt(`移到哪個資料夾？（輸入新名稱會建立新資料夾；留空＝未分類）${existing.length ? '\n現有：' + existing.join('、') : ''}`, existing[0] || '');
+  const f = await pickFolder(`把 ${selSet.size} 題移到…`, curFolder || '');
   if (f === null) return;
   try {
-    const b = writeBatch(db); selSet.forEach(id => b.update(dref('questions', id), { folder: f.trim().slice(0, 100) })); await b.commit();
+    await ensureFolder(f);
+    const b = writeBatch(db); selSet.forEach(id => b.update(dref('questions', id), { folder: f })); await b.commit();
     toast(`已移動 ${selSet.size} 題`); selSet = new Set(); selMode = false; renderQList();
   } catch (e) { fail(e); }
 };
@@ -613,7 +740,7 @@ async function openXfer(mode) {
   $('#xferModal').classList.remove('hidden');
 }
 $('#bulkCopy').onclick = () => { if (!selSet.size) return toast('請先勾選題目'); openXfer('export'); };
-$('#importBtn').onclick = e => { e.preventDefault(); openXfer('import'); };
+$('#importBtn').onclick = e => { e.preventDefault(); closeMenus(); openXfer('import'); };
 $('#xfClose').onclick = $('#xfCancel').onclick = () => $('#xferModal').classList.add('hidden');
 $('#xfCourse').onchange = async () => {
   if (xfMode !== 'import' || !$('#xfCourse').value) return;
@@ -1262,7 +1389,7 @@ function renderStudents() {
   let list = studentList().filter(s => !q || (s.studentId + s.name).toLowerCase().includes(q));
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
   if (sort === 'join') list.sort((a, b) => (toDate(a.joinedAt) || Infinity) - (toDate(b.joinedAt) || Infinity));
-  const rows = list.map((s, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(s.studentId)}</td><td><span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span> <span class="small muted">${esc(grpOf(s.studentId))}</span></td>
+  const rows = list.map((s, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(s.studentId)}</td><td><span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span> <span class="small muted">${esc(grpOf(s.studentId))}</span>${s.email ? `<div class="small muted">${esc(s.email)}</div>` : ''}</td>
     <td>${s.pending ? '<span class="chip">尚未加入</span>' : '<span class="chip done">已加入</span>'}</td><td>${counts ? `${counts[s.studentId] || 0} / ${total}` : '—'}</td><td class="muted">${s.pending ? '' : fmtTime(s.lastSeen)}</td>
     <td><button class="ghost small danger" data-drop="${esc(s.studentId)}">退選</button></td></tr>`).join('');
   const dropped = (C.dropped || []);
@@ -1281,6 +1408,7 @@ async function dropStudent(sid) {
     const b = writeBatch(db);
     b.update(doc(db, 'courses', C.id), { dropped: [...new Set([...(C.dropped || []), sid])], roster: (C.roster || []).filter(r => r.studentId !== sid), groups: (C.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== sid) })) });
     st.uids.forEach(u => b.delete(dref('students', u)));
+    b.delete(dref('sids', sid));   // free the 學號 so the right account can rejoin after 復原
     await b.commit(); toast('已退選');
   } catch (e) { fail(e); }
 }
@@ -1302,7 +1430,7 @@ $('#addGo').onclick = async () => {
 };
 $('#stuCsv').onclick = () => {
   const grpOf = sid => ((C.groups || []).find(g => (g.members || []).includes(sid)) || {}).name || '';
-  const lines = [['學號', '姓名', '組別', '狀態', '最後上線'], ...studentList().map(s => [s.studentId, s.name, grpOf(s.studentId), s.pending ? '尚未加入' : '已加入', s.pending ? '' : isoTime(s.lastSeen)])];
+  const lines = [['學號', '姓名', 'Google 帳號', '組別', '狀態', '最後上線'], ...studentList().map(s => [s.studentId, s.name, s.email || '', grpOf(s.studentId), s.pending ? '尚未加入' : '已加入', s.pending ? '' : isoTime(s.lastSeen)])];
   download(`${C.name}_修課名單.csv`, '﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
 };
 
@@ -1358,7 +1486,7 @@ $('#delCourse').onclick = async () => {
     const cid = C.id, code = C.code;
     closeCourse();
     const refs = [];
-    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'posts', 'topics', 'subimgs', 'submissions', 'feedback', 'agrades', 'assignments', 'pubstats', 'students'])
+    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'posts', 'topics', 'subimgs', 'submissions', 'feedback', 'agrades', 'assignments', 'pubstats', 'students', 'sids'])
       (await getDocs(collection(db, 'courses', cid, n))).docs.forEach(d => refs.push(d.ref));
     await commitDeletes(refs);
     const b = writeBatch(db); b.delete(doc(db, 'codes', code)); b.delete(doc(db, 'courses', cid)); await b.commit();

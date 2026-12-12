@@ -18,6 +18,16 @@
 
 <div class="stu">
   <!-- Profile (first time / edit) -->
+  <div id="vLogin" class="card hidden" style="text-align:center">
+    <div style="font-size:44px;margin:6px 0">🎓</div>
+    <h2>歡迎使用 YUVIO</h2>
+    <p class="muted small">請用 Google 帳號登入（學校或個人 Gmail 皆可）。<br>之後換手機、登出再登入，課程都會保留。</p>
+    <div id="lInApp" class="hidden inapp-box">⚠️ 你正在 App 內建的瀏覽器（LINE／FB／IG）裡，Google 不允許在這裡登入。<br>請點右上角 <b>⋯</b> →「<b>用瀏覽器開啟</b>」（Chrome 或 Safari），或複製網址貼到瀏覽器。
+      <button class="ghost small" id="lCopy" style="margin-top:8px">複製網址</button></div>
+    <button class="primary g-btn" id="gLogin"><span class="g-ic">G</span> 使用 Google 帳號登入</button>
+    <p class="small" style="color:var(--warn)" id="lErr"></p>
+  </div>
+
   <div id="vProfile" class="card hidden">
     <h2 id="pTitle">歡迎使用 YUVIO</h2>
     <p class="muted small" id="pHint">第一次使用請輸入學號與姓名（之後不用再輸入）。</p>
@@ -43,10 +53,11 @@
     <div class="me-list">
       <div class="me-row" id="rowName"><span>真實姓名</span><span class="muted"><span id="meName2"></span> ›</span></div>
       <div class="me-row" id="rowSid"><span>學號</span><span class="muted"><span id="meSid2"></span> ›</span></div>
+      <div class="me-row"><span>Google 帳號</span><span class="muted small" id="meEmail"></span></div>
       <div class="me-row" id="rowCourses"><span>已加入課程</span><span class="muted"><span id="meN"></span> ›</span></div>
     </div>
     <button class="danger" id="logoutBtn" style="width:100%;padding:12px;margin-top:16px;background:#fff">登出</button>
-    <p class="small muted" style="text-align:center;margin-top:8px">登出後，這支手機會清除你的學號、姓名和課程列表。<br>你的作答紀錄會保留在老師那邊。</p>
+    <p class="small muted" style="text-align:center;margin-top:8px">登出後，用同一個 Google 帳號再登入，<br>學號、姓名、課程和作答紀錄都還在。</p>
   </div>
 
   <!-- Course -->

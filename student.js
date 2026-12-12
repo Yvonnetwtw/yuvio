@@ -3,14 +3,21 @@ const { doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, 
 
 if (!configured) { document.body.innerHTML = notConfiguredHTML(); throw new Error('not configured'); }
 
-// ---------- local state (kept on this phone) ----------
-const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
-const old = LS.get('yuvio_me', null); // migrate from the first version
-let me = LS.get('yuvio_profile', old && old.studentId ? { studentId: old.studentId, name: old.name } : null); // {studentId, name}
-let myCourses = LS.get('yuvio_courses', old && old.code ? [{ code: old.code }] : []);             // [{code, id, name, semester}]
-const saveCourses = () => LS.set('yuvio_courses', myCourses);
+// ---------- account: Google sign-in; profile + course list live in users/{uid} ----------
+['yuvio_me', 'yuvio_profile', 'yuvio_courses'].forEach(k => { try { localStorage.removeItem(k); } catch { } }); // old guest-mode data
+// LINE opens links in its own browser, where Google sign-in is blocked: ask LINE to use the real browser
+const UA = navigator.userAgent || '';
+if (/\bLine\//i.test(UA) && !/openExternalBrowser=1/.test(location.search)) {
+  const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.href);
+}
+const IN_APP = /\bLine\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|KAKAOTALK|Threads/i.test(UA);
+let me = null;          // {studentId, name}
+let myCourses = [];     // [{code, id, name, semester, teacher}]
+let gUser = null;
+const userRef = () => doc(db, 'users', uid);
+const saveCourses = () => setDoc(userRef(), { courses: myCourses.map(c => ({ code: c.code, id: c.id, name: c.name || '', semester: c.semester || '', teacher: c.teacher || '' })), at: serverTimestamp() }, { merge: true }).catch(e => console.error(e));
 
-const urlCode = (new URLSearchParams(location.search).get('c') || '').toUpperCase();
+let urlCode = (new URLSearchParams(location.search).get('c') || '').toUpperCase();
 let uid = null, courseId = null, course = null;
 let QS = [], LIVE = [], MYANS = {}, ANN = [], READ = new Set(), openQ = null, pane = 'list';
 let RCS = [], MYCHK = {}, PUB = null;
@@ -26,7 +33,7 @@ const ymd = v => ymdhm(v).slice(0, 10);
 const emptyState = (title, sub, img = '🐣') => `<div class="empty"><div class="empty-ic">${img}</div><h3>${title}</h3><p class="muted small">${sub}</p></div><button class="fab" title="重新整理" onclick="location.reload()">↻</button>`;
 
 function show(v) {
-  ['vProfile', 'vHome', 'vMain', 'vMe'].forEach(x => $('#' + x).classList.toggle('hidden', x !== v));
+  ['vLogin', 'vProfile', 'vHome', 'vMain', 'vMe'].forEach(x => $('#' + x).classList.toggle('hidden', x !== v));
   $('#backBtn').classList.toggle('hidden', v !== 'vMain' && v !== 'vMe');
   if (v === 'vMe') $('#backBtn').dataset.mode = 'home';
   $('#bnav').classList.toggle('hidden', v !== 'vMain');
@@ -38,32 +45,65 @@ function stopCourse() { unsub.forEach(f => f()); unsub = []; courseId = null; }
 function stopHome() { unsubHome.forEach(f => f()); unsubHome = []; }
 
 // ---------- start ----------
-fb.onAuthStateChanged(auth, u => {
-  if (!u) { fb.signInAnonymously(auth).catch(e => { show('vProfile'); $('#pErr').textContent = '無法連線：' + e.code; }); return; }
-  uid = u.uid;
+fb.onAuthStateChanged(auth, async u => {
+  stopCourse(); stopHome();
+  if (u && (u.isAnonymous || !u.email)) { await fb.signOut(auth); return; }   // old guest login → must use Google
+  if (!u) { uid = null; gUser = null; me = null; myCourses = []; return showLogin(); }
+  uid = u.uid; gUser = u;
+  try {
+    const d = await getDoc(userRef());
+    const x = d.exists() ? d.data() : {};
+    me = x.studentId && x.name ? { studentId: x.studentId, name: x.name } : null;
+    myCourses = Array.isArray(x.courses) ? x.courses : [];
+  } catch (e) { console.error(e); showLogin(); $('#lErr').textContent = '無法讀取資料：' + (e.code || e.message); return; }
   if (!me) return showProfile(true);
-  if (urlCode) { history.replaceState(null, '', location.pathname); joinCourse(urlCode); }
-  else showHome();
+  goAfterLogin();
 });
+function goAfterLogin() {
+  if (urlCode) { const c = urlCode; urlCode = ''; history.replaceState(null, '', location.pathname); joinCourse(c); }
+  else showHome();
+}
+
+// ---------- Google login ----------
+function showLogin() {
+  show('vLogin');
+  $('#lInApp').classList.toggle('hidden', !IN_APP);
+  $('#lErr').textContent = '';
+}
+$('#gLogin').onclick = async () => {
+  $('#lErr').textContent = '';
+  try {
+    const p = new fb.GoogleAuthProvider(); p.setCustomParameters && p.setCustomParameters({ prompt: 'select_account' });
+    await fb.signInWithPopup(auth, p);
+  } catch (e) {
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+    $('#lErr').textContent = e.code === 'auth/popup-blocked' ? '登入視窗被擋住了，請允許彈出視窗後再按一次。'
+      : (e.code === 'auth/unauthorized-domain' || /disallowed_useragent/.test(e.message || '')) ? '這個瀏覽器不能用 Google 登入，請改用 Chrome 或 Safari 開啟。'
+      : '登入失敗：' + (e.code || e.message);
+    if (IN_APP) $('#lInApp').classList.remove('hidden');
+  }
+};
+$('#lCopy').onclick = async () => { try { await navigator.clipboard.writeText(location.href.replace(/[?&]openExternalBrowser=1/, '')); toast('已複製網址，請貼到 Chrome／Safari'); } catch { prompt('請複製這個網址到瀏覽器：', location.href); } };
 
 // ---------- profile (學號 + 姓名 only) ----------
 function showProfile(first) {
   stopCourse(); stopHome(); show('vProfile');
   $('#pTitle').textContent = first ? '歡迎使用 YUVIO' : '我的資料';
-  $('#pHint').textContent = first ? '第一次使用請輸入學號與姓名（之後不用再輸入）。' : '修改後，下次進入課程時會更新。';
-  $('#pSid').value = me ? me.studentId : ''; $('#pName').value = me ? me.name : '';
+  $('#pHint').textContent = first ? `已用 ${gUser ? gUser.email : 'Google'} 登入。第一次使用請輸入學號與姓名（之後不用再輸入）。` : '修改後，下次進入課程時會更新。';
+  $('#pSid').value = me ? me.studentId : ''; $('#pName').value = me ? me.name : ((gUser && gUser.displayName) || '');
   $('#pCancel').classList.toggle('hidden', first);
   $('#pBtn').textContent = first ? '開始' : '儲存';
   $('#pErr').textContent = '';
   (me ? $('#pName') : $('#pSid')).focus();
 }
-$('#pBtn').onclick = () => {
+$('#pBtn').onclick = async () => {
   const studentId = $('#pSid').value.trim().slice(0, 30), name = $('#pName').value.trim().slice(0, 40);
   if (!studentId || !name) { $('#pErr').textContent = '請輸入學號與姓名'; return; }
   const first = !me;
-  me = { studentId, name }; LS.set('yuvio_profile', me);
-  if (first && urlCode) { history.replaceState(null, '', location.pathname); joinCourse(urlCode); }
-  else if (first) showHome();
+  try { await setDoc(userRef(), { studentId, name, email: gUser.email, at: serverTimestamp() }, { merge: true }); }
+  catch (e) { $('#pErr').textContent = '儲存失敗：' + (e.code || e.message); return; }
+  me = { studentId, name };
+  if (first) goAfterLogin();
   else { toast('已更新，下次進入課程時生效'); showMe(); }
 };
 $('#pCancel').onclick = () => showMe();
@@ -75,16 +115,15 @@ function showMe() {
   $('#meName').textContent = me.name; $('#meName2').textContent = me.name;
   $('#meSid').textContent = '學號 ' + me.studentId; $('#meSid2').textContent = me.studentId;
   $('#meN').textContent = myCourses.length;
+  $('#meEmail').textContent = gUser ? gUser.email : '';
 }
 $('#meBtn').onclick = showMe;
 $('#rowName').onclick = () => showProfile(false);
 $('#rowSid').onclick = () => showProfile(false);
 $('#rowCourses').onclick = showHome;
 $('#logoutBtn').onclick = async () => {
-  if (!confirm('確定要登出？這支手機會清除你的學號、姓名和課程列表。')) return;
-  ['yuvio_profile', 'yuvio_courses', 'yuvio_me'].forEach(k => localStorage.removeItem(k));
-  me = null; myCourses = [];
-  await fb.signOut(auth);   // a fresh guest identity is created automatically
+  if (!confirm('確定要登出？\n下次用同一個 Google 帳號登入，課程都還在。')) return;
+  await fb.signOut(auth);
 };
 
 // ---------- home: 全部課程 ----------
@@ -96,7 +135,7 @@ function showHome() {
     if (!c.id) continue;
     unsubHome.push(onSnapshot(doc(db, 'courses', c.id), d => {
       if (!d.exists()) { liveState[c.id] = { gone: true }; return renderHome(); }
-      const data = d.data(); c.name = data.name; c.semester = data.semester; c.teacher = data.teacherName || ''; saveCourses(); renderHome();
+      const data = d.data(); c.name = data.name; c.semester = data.semester; c.teacher = data.teacherName || ''; renderHome();
     }, () => {}));
     unsubHome.push(onSnapshot(query(collection(db, 'courses', c.id, 'rollcalls'), where('status', '==', 'open')),
       q => { liveState[c.id] = { ...(liveState[c.id] || {}), rc: q.docs.length }; renderHome(); }, () => {}));
@@ -153,8 +192,20 @@ async function joinCourse(code) {
     const sref = doc(db, 'courses', cid, 'students', uid);
     const prev = await getDoc(sref);
     const p = prev.exists() ? prev.data() : null;
-    if (!p || p.studentId !== me.studentId || p.name !== me.name || !p.lastSeen || Date.now() - toDate(p.lastSeen) > 6 * 3600e3) {
-      await setDoc(sref, { studentId: me.studentId, name: me.name, joinedAt: p ? p.joinedAt : serverTimestamp(), lastSeen: serverTimestamp() });
+    if (!p || p.studentId !== me.studentId || p.name !== me.name || p.email !== gUser.email || !p.lastSeen || Date.now() - toDate(p.lastSeen) > 6 * 3600e3) {
+      // one Google account per 學號 in each course
+      const claimRef = doc(db, 'courses', cid, 'sids', me.studentId);
+      const claim = await getDoc(claimRef);
+      if (claim.exists() && claim.data().uid !== uid)
+        throw Object.assign(new Error(`學號 ${me.studentId} 已經被另一個 Google 帳號加入這門課。\n如果這是你的學號，請洽老師處理。`), { code: 'sid-taken' });
+      const b = writeBatch(db);
+      if (!claim.exists()) b.set(claimRef, { uid, at: serverTimestamp() });
+      if (p && p.studentId && p.studentId !== me.studentId) {
+        const oldRef = doc(db, 'courses', cid, 'sids', p.studentId), oc = await getDoc(oldRef);
+        if (oc.exists() && oc.data().uid === uid) b.delete(oldRef);   // release my old 學號
+      }
+      b.set(sref, { studentId: me.studentId, name: me.name, email: gUser.email, joinedAt: p ? p.joinedAt : serverTimestamp(), lastSeen: serverTimestamp() });
+      await b.commit();
     }
     const cs = await getDoc(doc(db, 'courses', cid));
     const data = cs.data() || {};

@@ -1,12 +1,17 @@
 rules_version = '2';
 // YUVIO security rules — paste into Firebase console → Firestore Database → Rules → Publish
-// ▼▼ Put YOUR Google email here (lower-case). Add more teachers separated by commas. ▼▼
+// ▼▼ Teacher Google email (lower-case). Students also sign in with Google. ▼▼
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function teacherEmails() { return ['chingtw2006@gmail.com']; }
 
-    function signedIn() { return request.auth != null; }
+    // Everyone must sign in with Google (guest / anonymous logins are refused)
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.auth.token.get('email', '') != '';
+    }
     function isTeacher() {
       return signedIn()
         && request.auth.token.get('email_verified', false) == true
@@ -36,6 +41,16 @@ service cloud.firestore {
     function isOwnerAfter(cid) { return getAfter(/databases/$(database)/documents/courses/$(cid)).data.owner == request.auth.uid; }
 
     // Course code → course id (students look this up after scanning the QR)
+    // each student's own profile + course list (same on every phone)
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['studentId', 'name', 'email', 'courses', 'at'])
+        && request.resource.data.get('studentId', '') is string && request.resource.data.get('studentId', '').size() <= 30
+        && request.resource.data.get('name', '') is string && request.resource.data.get('name', '').size() <= 40
+        && request.resource.data.get('courses', []) is list && request.resource.data.get('courses', []).size() <= 60;
+    }
+
     match /codes/{code} {
       allow get: if signedIn();
       allow create: if isTeacher() && isOwnerAfter(request.resource.data.courseId);
@@ -62,13 +77,27 @@ service cloud.firestore {
         allow get: if isOwner(cid) || (signedIn() && request.auth.uid == uid);
         allow list: if isOwner(cid);
         allow create, update: if signedIn() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['studentId', 'name', 'joinedAt', 'lastSeen'])
+          && request.resource.data.keys().hasOnly(['studentId', 'name', 'email', 'joinedAt', 'lastSeen'])
+          && request.resource.data.get('email', '') == request.auth.token.email
+          // the 學號 must be claimed by this Google account (one account per 學號)
+          && getAfter(/databases/$(database)/documents/courses/$(cid)/sids/$(request.resource.data.studentId)).data.uid == request.auth.uid
           && request.resource.data.studentId is string
           && request.resource.data.studentId.size() > 0 && request.resource.data.studentId.size() <= 30
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
           && !(request.resource.data.studentId in courseDoc(cid).data.get('dropped', []));
         allow delete: if isOwner(cid);
+      }
+      // 學號 → Google account claim. First account to join with a 學號 owns it.
+      match /sids/{sid} {
+        allow get: if signedIn();
+        allow list: if isOwner(cid);
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && sid.size() <= 30
+          && !(sid in courseDoc(cid).data.get('dropped', []));
+        allow delete: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
       }
       match /answers/{aid} {
         allow get: if isOwner(cid)

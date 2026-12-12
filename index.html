@@ -54,33 +54,37 @@
     <button data-tab="x">課程設定</button>
   </div>
 
-  <!-- Questions tab -->
-  <div id="tab-q" class="layout">
-    <div id="qside">
-      <div class="row" style="margin-bottom:10px">
-        <input id="qSearch" placeholder="搜尋題目…">
-        <button class="primary" id="newQBtn" style="white-space:nowrap">＋ 新題目</button>
-        <button id="pickBtn" title="隨機抽點" style="white-space:nowrap">🎲 抽點</button>
-      </div>
-      <div class="row small" style="margin:-4px 2px 8px;gap:12px">
-        <a href="#" id="selToggle" class="muted">☑ 選取題目</a>
-        <a href="#" id="importBtn" class="muted">⇩ 從其他課程匯入</a>
+  <!-- Questions tab (Zuvio-style bank) -->
+  <div id="tab-q" class="hidden">
+    <div id="qBank">
+      <div class="bank-bar noprez">
+        <button id="newQBtn">＋ 新增題目 <span class="caret">▾</span></button>
+        <button id="newFolderBtn">📁 新增資料夾</button>
+        <div class="dd">
+          <button id="moveMenuBtn">搬移題目 <span class="caret">▾</span></button>
+          <div class="dd-menu hidden" id="moveMenu">
+            <button id="selToggle">☑ 選取題目（移動／匯出／刪除）</button>
+            <button id="importBtn">⇩ 從其他課程匯入題目</button>
+          </div>
+        </div>
+        <input id="qSearch" placeholder="🔍 搜尋題目…" style="max-width:220px">
+        <div class="spacer"></div>
+        <button id="pickBtn">🎲 隨機抽點</button>
       </div>
       <div id="bulkBar" class="bulkbar hidden">
-        <span class="small">已選 <b id="selN">0</b> 題</span><div class="spacer"></div>
+        <span class="small">已選 <b id="selN">0</b> 題</span>
+        <button class="small ghost" id="selAllBtn">全選</button>
+        <div class="spacer"></div>
         <button class="small" id="bulkMove">移至資料夾…</button>
         <button class="small" id="bulkCopy">匯出至其他課程…</button>
         <button class="small danger" id="bulkDel">刪除</button>
+        <button class="small ghost" id="selCancel">✕ 取消</button>
       </div>
-      <div id="qList" class="qlist"></div>
+      <div id="crumb" class="crumb hidden"></div>
+      <div id="qList"></div>
     </div>
-    <div id="qMain">
-      <div class="card" id="qEmpty">
-        <h3>加入學生</h3>
-        <p class="muted">讓學生用手機掃描 QR code，或到下方網址輸入課程代碼。</p>
-        <div class="qrbox"><img id="qrImg0" alt="QR"><div><div class="joincode" id="code0"></div><div class="small muted" id="url0"></div></div></div>
-        <p class="muted small" style="margin-top:14px">左側選一題開始，或按「＋ 新題目」。</p>
-      </div>
+    <div id="qMain" class="hidden">
+      <button class="ghost noprez" id="backBank" style="margin-bottom:8px">← 返回課程題庫</button>
       <div class="card hidden" id="qDetail">
         <div class="row wrap noprez" style="margin-bottom:10px" id="qControls"></div>
         <div class="row" style="align-items:flex-start;gap:24px">
@@ -230,6 +234,12 @@
 
   <!-- Export tab -->
   <div id="tab-x" class="hidden">
+    <div class="card" id="qEmpty" style="max-width:640px;margin-bottom:14px">
+      <h3>加入學生</h3>
+      <p class="muted small">讓學生用手機掃描 QR code（Google 登入後自動加入），或到下方網址輸入課程代碼。</p>
+      <div class="qrbox"><img id="qrImg0" alt="QR"><div><div class="joincode" id="code0"></div><div class="small muted" id="url0"></div></div></div>
+      <div class="row" style="margin-top:10px"><button id="qrBig">⛶ 投影 QR code</button></div>
+    </div>
     <div class="card" style="max-width:640px">
       <h3>匯出／備份</h3>
       <p class="muted small">CSV 可以用 Excel 開啟（每一列是一筆學生作答）。JSON 是完整備份（含照片）。</p>
@@ -377,5 +387,10 @@
 <script src="config.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script type="module" src="teacher.js"></script>
+<div class="modal hidden" id="folderModal"><div class="card" style="max-width:420px">
+  <div class="row"><h3 id="fmTitle">移至資料夾</h3><div class="spacer"></div><button class="ghost" id="fmClose">✕</button></div>
+  <div id="fmList" class="fm-list"></div>
+  <div class="row" style="margin-top:10px"><input id="fmNew" placeholder="或輸入新資料夾名稱"><button class="primary" id="fmGo">建立並移入</button></div>
+</div></div>
 </body>
 </html>
