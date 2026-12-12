@@ -19,7 +19,7 @@ const saveCourses = () => setDoc(userRef(), { courses: myCourses.map(c => ({ cod
 
 let urlCode = (new URLSearchParams(location.search).get('c') || '').toUpperCase();
 let uid = null, courseId = null, course = null;
-let QS = [], LIVE = [], MYANS = {}, ANN = [], READ = new Set(), openQ = null, pane = 'list';
+let RAWQS = [], QS = [], LIVE = [], MYANS = {}, ANN = [], READ = new Set(), openQ = null, pane = 'list';
 let RCS = [], MYCHK = {}, PUB = null;
 let TOPS = [], POSTS = [], openTop = null, newTopic = false;
 let HWS = [], MYSUB = {}, MYFB = {}, openHw = null, hwDraft = null;
@@ -44,6 +44,15 @@ function show(v) {
 function stopCourse() { unsub.forEach(f => f()); unsub = []; courseId = null; }
 function stopHome() { unsubHome.forEach(f => f()); unsubHome = []; }
 
+// 排程: a live question with startAt/endAt is only open inside that window
+const msOf = v => { const d = toDate(v); return d ? d.getTime() : null; };
+function effQ(q) {
+  if (q.status !== 'live') return q;
+  const now = Date.now(), st = msOf(q.startAt), en = msOf(q.endAt);
+  if (st && now < st) return { ...q, status: 'sched' };
+  if (en && now > en) return { ...q, status: 'closed' };
+  return q;
+}
 // ---------- start ----------
 fb.onAuthStateChanged(auth, async u => {
   stopCourse(); stopHome();
@@ -134,13 +143,14 @@ function showHome() {
   for (const c of myCourses) {
     if (!c.id) continue;
     unsubHome.push(onSnapshot(doc(db, 'courses', c.id), d => {
-      if (!d.exists()) { liveState[c.id] = { gone: true }; return renderHome(); }
+      // a course leaves the list only when the teacher deletes it or 退選s this student
+      if (!d.exists() || (d.data().dropped || []).includes(me.studentId)) { dropCourse(c.id); return; }
       const data = d.data(); c.name = data.name; c.semester = data.semester; c.teacher = data.teacherName || ''; renderHome();
     }, () => {}));
     unsubHome.push(onSnapshot(query(collection(db, 'courses', c.id, 'rollcalls'), where('status', '==', 'open')),
       q => { liveState[c.id] = { ...(liveState[c.id] || {}), rc: q.docs.length }; renderHome(); }, () => {}));
     unsubHome.push(onSnapshot(query(collection(db, 'courses', c.id, 'questions'), where('status', '==', 'live')),
-      q => { liveState[c.id] = { ...(liveState[c.id] || {}), liveIds: q.docs.map(d => d.id) }; renderHome(); }, () => {}));
+      q => { liveState[c.id] = { ...(liveState[c.id] || {}), liveIds: q.docs.filter(d => effQ({ id: d.id, ...d.data() }).status === 'live').map(d => d.id) }; renderHome(); }, () => {}));
     unsubHome.push(onSnapshot(query(collection(db, 'courses', c.id, 'answers'), where('uid', '==', uid)),
       q => { liveState[c.id] = { ...(liveState[c.id] || {}), done: new Set(q.docs.map(d => d.data().questionId)) }; renderHome(); }, () => {}));
     unsubHome.push(onSnapshot(collection(db, 'courses', c.id, 'announcements'), s => { annIds[c.id] = s.docs.map(d => d.id); renderHome(); }, () => {}));
@@ -148,6 +158,7 @@ function showHome() {
   }
 }
 const annIds = {}, readIds = {};
+function dropCourse(cid) { if (!myCourses.some(x => x.id === cid)) return; myCourses = myCourses.filter(x => x.id !== cid); saveCourses(); renderHome(); }
 function unreadOf(cid) { const r = readIds[cid] || new Set(); return (annIds[cid] || []).filter(a => !r.has(a)).length; }
 function renderHome() {
   if (!myCourses.length) { $('#courseList').innerHTML = emptyState('還沒有課程', '按右上角 ＋ 輸入課程代碼，或掃老師的 QR code', '📚'); return; }
@@ -160,7 +171,7 @@ function renderHome() {
       const st = liveState[c.id] || {}, un = unreadOf(c.id);
       const todo = (st.liveIds || []).filter(id => !(st.done || new Set()).has(id)).length;
       return `<div class="sc-item course-card" data-code="${esc(c.code)}">
-        <div class="row"><b class="sc-name">${esc(c.name || c.code)}</b><div class="spacer"></div><button class="ghost small muted" data-rm="${esc(c.code)}" title="從列表移除">✕</button></div>
+        <div class="row"><b class="sc-name">${esc(c.name || c.code)}</b></div>
         <div class="row small" style="margin-top:4px"><span class="muted">${esc(sem)}${c.teacher ? ' ' + esc(c.teacher) : ''}</span><div class="spacer"></div>
           ${st.gone ? '<span class="muted">課程已關閉</span>' : ''}
           ${st.rc ? '<span class="sc-live">● 點名中</span>' : ''}
@@ -168,12 +179,7 @@ function renderHome() {
           ${un ? `<span class="sc-notice">● ${un} 則通知</span>` : ''}</div>
       </div>`;
     }).join('') + '</div>').join('');
-  $$('#courseList .course-card').forEach(el => el.onclick = e => { if (!e.target.closest('[data-rm]')) joinCourse(el.dataset.code); });
-  $$('#courseList [data-rm]').forEach(b => b.onclick = () => {
-    const c = myCourses.find(x => x.code === b.dataset.rm);
-    if (!confirm(`從列表移除「${c.name || c.code}」？（之後可再輸入代碼加入）`)) return;
-    myCourses = myCourses.filter(x => x.code !== b.dataset.rm); saveCourses(); showHome();
-  });
+  $$('#courseList .course-card').forEach(el => el.onclick = () => joinCourse(el.dataset.code));
 }
 // ＋ (top right): join a course by code
 function openJoin(code = '') { $('#joinModal').classList.remove('hidden'); $('#hCode').value = code; $('#hErr').textContent = ''; $('#hCode').focus(); }
@@ -230,13 +236,18 @@ function openCourse(cid, data) {
   const mineQ = n => query(c(n), where('uid', '==', uid));
   unsub.push(onSnapshot(doc(db, 'courses', cid), d => { course = d.data() || {}; $('#cTitle').textContent = course.name || ''; render(); }, e => console.error(e)));
   unsub.push(onSnapshot(query(c('questions'), where('status', 'in', ['live', 'closed'])), s => {
+    RAWQS = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    applyQs(firstQ); firstQ = false; render();
+  }, e => console.error(e)));
+  function applyQs(first) {
     const before = new Set(LIVE.map(q => q.id));
-    QS = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    QS = RAWQS.map(effQ).filter(q => q.status !== 'sched');
     LIVE = QS.filter(q => q.status === 'live').sort((a, b) => (toDate(b.openedAt) || Date.now()) - (toDate(a.openedAt) || Date.now()));
     const fresh = LIVE.filter(q => !before.has(q.id) && !MYANS[q.id]);
-    if (!firstQ && fresh.length) { if (navigator.vibrate) navigator.vibrate(120); toast('老師出了新題目：' + fresh[0].title.slice(0, 20)); }
-    firstQ = false; render();
-  }, e => console.error(e)));
+    if (!first && fresh.length) { if (navigator.vibrate) navigator.vibrate(120); toast('老師出了新題目：' + fresh[0].title.slice(0, 20)); }
+  }
+
+  unsub.push((() => { const t = setInterval(() => { if (RAWQS.length) { applyQs(false); render(); } }, 15000); return () => clearInterval(t); })());
   unsub.push(onSnapshot(mineQ('answers'), s => { MYANS = {}; s.docs.forEach(d => MYANS[d.data().questionId] = d.data()); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(c('announcements'), s => { ANN = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(mineQ('reads'), s => { READ = new Set(s.docs.map(d => d.data().aid)); render(); }, e => console.error(e)));
@@ -354,7 +365,8 @@ function renderHist() {
     h += past.length ? '<div class="sem-list">' + past.map(r => {
       const s = myRcStatus(r);
       const ic = s === '準時' ? '<span class="rc-ok">✓</span>' : s === '遲到' ? '<span class="rc-late">遲</span>' : s === '請假' ? '<span class="rc-leave">假</span>' : '<span class="rc-no">✕</span>';
-      return `<div class="rc-row ${s === '未到' ? 'bad' : ''}">${ic}<div><div>${s}</div><div class="small">開放時間：${ymdhm(r.openedAt)}</div></div></div>`;
+      const ck = MYCHK[r.id], ct = ck && toDate(ck.at);
+      return `<div class="rc-row ${s === '未到' ? 'bad' : ''}">${ic}<div><div class="small rc-time">${ct ? ymdhm(ck.at) + ':' + pad2(ct.getSeconds()) : '-'}</div><div>${s} <span class="small">開放時間：${ymdhm(r.openedAt)}</span></div></div></div>`;
     }).join('') + '</div>' : emptyState('還沒有點名紀錄', '老師點過名之後，結果會出現在這裡', '📋');
     $('#pane').innerHTML = h;
   }
@@ -381,7 +393,7 @@ function renderHwDetail() {
     <h2 style="font-size:20px;margin-top:8px">${esc(h.title)}</h2>
     <div class="small muted" style="margin:4px 0">截止 ${fmtTime(h.due)}${past ? (h.allowLate && !h.closed ? '（已截止，仍可遲交）' : '（已截止）') : ''} · 滿分 ${h.max}</div>
     ${h.body ? `<div style="white-space:pre-wrap;margin-top:8px">${esc(h.body)}</div>` : ''}</div>`;
-  if (fbk) html += `<div class="card" style="background:#f4faf8"><div class="small muted">老師評分</div><div class="big-score">${fbk.score ?? '—'}<span style="font-size:20px;color:var(--muted)"> / ${fbk.max}</span></div>${fbk.comment ? `<div style="white-space:pre-wrap;margin-top:8px">💬 ${esc(fbk.comment)}</div>` : ''}</div>`;
+  if (fbk) html += `<div class="card" style="background:#eef6fd"><div class="small muted">老師評分</div><div class="big-score">${fbk.score ?? '—'}<span style="font-size:20px;color:var(--muted)"> / ${fbk.max}</span></div>${fbk.comment ? `<div style="white-space:pre-wrap;margin-top:8px">💬 ${esc(fbk.comment)}</div>` : ''}</div>`;
   html += `<div class="card"><h3>${sub ? '我的繳交' : '繳交作業'}</h3>`;
   const dis = open ? '' : 'disabled';
   if (k.text) html += `<label>文字</label><textarea id="hwT" rows="5" ${dis} placeholder="輸入內容">${esc(hwDraft.text)}</textarea>`;
@@ -570,35 +582,70 @@ function renderPeer(q, live, mine) {
     return;
   }
   if (draft.group != null) h += `<p class="small" style="margin:6px 0 4px">你的組別：<b>${draft.group >= 0 ? esc(G[draft.group]) : '沒有分組'}</b> ${live && !rosterFixed ? '<a href="#" id="chgGrp" class="muted">（更改）</a>' : rosterFixed ? '<span class="small muted">（依分組名單）</span>' : ''}</p>`;
-  h += `<p class="small muted">每個項目點一個分數${q.comment ? '，可以寫評語（匿名給該組）' : ''}。${q.lock && !mine ? ' ⚠️ 交卷一次就不能改。' : ''}</p>`;
-  G.forEach((g, gi) => {
-    if (gi === draft.group) return;
-    const r = draft.r[gi] || { s: Array(K).fill(0), c: '' };
-    const done = r.s.length === K && r.s.every(v => v);
-    h += `<div class="qz-q"><div class="row"><b style="font-size:17px">${esc(g)}</b><div class="spacer"></div>${done ? '<span class="ok-tag small">✓ 已評</span>' : ''}</div>` +
-      q.criteria.map((c, k) => { const sc = (q.scales || [])[k] || {}; return `<div class="crit-row"><span class="small">${esc(c)} <span class="muted">(1–${cmax(k)})</span></span><div class="score-btns">${Array.from({ length: cmax(k) }, (_, v) => `<button data-g="${gi}" data-k="${k}" data-v="${v + 1}" class="${r.s[k] === v + 1 ? 'on' : ''}" ${live ? '' : 'disabled'}>${v + 1}</button>`).join('')}</div>${sc.lo || sc.hi ? `<div class="scale-lab" style="max-width:${cmax(k) * 43}px"><span>${esc(sc.lo || '')}</span><span>${esc(sc.hi || '')}</span></div>` : ''}</div>`; }).join('') +
-      (q.comment ? `<textarea data-pc="${gi}" rows="2" placeholder="給${esc(g)}的評語（選填）" ${live ? '' : 'disabled'}>${esc(r.c)}</textarea>` : '') + '</div>';
-  });
-  h += submitBar(live, mine, '送出評分', locked) + '</div>';
+  // one group per screen (一次評分一組)
+  const targets = G.map((g, i) => i).filter(i => i !== draft.group);
+  const isDone = gi => { const r = draft.r[gi]; return !!(r && r.s.length === K && r.s.every(v => v)); };
+  const sentDone = gi => !!(mine && (mine.items || []).some(x => x.g === gi));
+  if (draft.pg == null || !targets.includes(draft.pg)) draft.pg = targets.find(i => !sentDone(i)) ?? targets[0];
+  const gi = draft.pg, pos = targets.indexOf(gi);
+  h += `<div class="peer-steps">${targets.map(i => `<button data-pg="${i}" class="${i === gi ? 'on' : ''}">${esc(G[i])}${sentDone(i) ? ' ✓' : isDone(i) ? ' •' : ''}</button>`).join('')}</div>`;
+  h += `<p class="small muted">一次評一組：每個項目點一個分數${q.comment ? '，可以寫評語（匿名給該組）' : ''}。${q.lock ? ' ⚠️ 交卷一次就不能改，最後一組按「交卷」一次送出。' : ' 每組按「送出這組」就會存好。'}</p>`;
+  if (gi == null) { h += '<p class="muted">沒有可以評分的組別。</p></div>'; $('#pane').innerHTML = h; return; }
+  const r = draft.r[gi] || { s: Array(K).fill(0), c: '' };
+  h += `<div class="qz-q peer-one"><div class="row"><b style="font-size:20px">${esc(G[gi])}</b><div class="spacer"></div><span class="small muted">第 ${pos + 1} / ${targets.length} 組</span>${sentDone(gi) ? ' <span class="ok-tag small">✓ 已送出</span>' : ''}</div>` +
+    q.criteria.map((c, k) => { const sc = (q.scales || [])[k] || {}; return `<div class="crit-row"><span>${esc(c)} <span class="muted small">(1–${cmax(k)})</span></span><div class="score-btns">${Array.from({ length: cmax(k) }, (_, v) => `<button data-g="${gi}" data-k="${k}" data-v="${v + 1}" class="${r.s[k] === v + 1 ? 'on' : ''}" ${live ? '' : 'disabled'}>${v + 1}</button>`).join('')}</div>${sc.lo || sc.hi ? `<div class="scale-lab" style="max-width:${cmax(k) * 43}px"><span>${esc(sc.lo || '')}</span><span>${esc(sc.hi || '')}</span></div>` : ''}</div>`; }).join('') +
+    (q.comment ? `<textarea data-pc="${gi}" rows="2" placeholder="給${esc(G[gi])}的評語（選填）" ${live ? '' : 'disabled'}>${esc(r.c)}</textarea>` : '') + '</div>';
+  const last = pos === targets.length - 1;
+  if (live) {
+    h += `<div class="row" style="margin-top:12px;gap:8px">${pos > 0 ? '<button id="pgPrev">← 上一組</button>' : ''}<div class="spacer"></div>` +
+      (q.lock ? (last ? '<button class="primary" id="submitBtn" style="padding:12px 26px">交卷</button>' : '<button class="primary" id="pgNext" style="padding:12px 22px">下一組 →</button>')
+        : `<button class="primary" id="pgSave" style="padding:12px 22px">送出這組${last ? '' : '，下一組 →'}</button>`) + '</div>';
+  }
+  if (mine) h += `<p class="small muted" style="text-align:center;margin-top:8px">✓ 已評 ${(mine.items || []).length} 組（${fmtTime(mine.at) || '剛剛'}）${live ? (locked ? '，已交卷' : '，結束前都可以修改') : ''}</p>`;
+  else if (!live) h += '<p class="small muted" style="text-align:center">你沒有作答這一題</p>';
+  h += '</div>';
   $('#pane').innerHTML = h;
-  const ensure = gi => (draft.r[gi] = draft.r[gi] || { s: Array(K).fill(0), c: '' });
+  const ensure = g => (draft.r[g] = draft.r[g] || { s: Array(K).fill(0), c: '' });
   $$('#pane .score-btns button').forEach(b => b.onclick = () => { ensure(Number(b.dataset.g)).s[Number(b.dataset.k)] = Number(b.dataset.v); renderPeer(q, live, mine); });
   $$('#pane textarea[data-pc]').forEach(t => t.oninput = () => ensure(Number(t.dataset.pc)).c = t.value);
-  const cg = $('#chgGrp'); if (cg) cg.onclick = e => { e.preventDefault(); draft.group = null; renderPeer(q, live, mine); };
+  $$('#pane [data-pg]').forEach(b => b.onclick = () => { draft.pg = Number(b.dataset.pg); renderPeer(q, live, mine); });
+  const cg = $('#chgGrp'); if (cg) cg.onclick = e => { e.preventDefault(); draft.group = null; draft.pg = null; renderPeer(q, live, mine); };
+  const go = d => { draft.pg = targets[pos + d]; renderPeer(q, live, mine); window.scrollTo(0, 0); };
+  if ($('#pgPrev')) $('#pgPrev').onclick = () => go(-1);
+  if ($('#pgNext')) $('#pgNext').onclick = () => { if (!isDone(gi)) return toast('這組每個項目都要給分'); go(1); };
+  if ($('#pgSave')) $('#pgSave').onclick = async () => {
+    if (!isDone(gi)) return toast('這組每個項目都要給分');
+    const ok = await savePeer(q, $('#pgSave')); if (!ok) return;
+    toast(`已送出 ${G[gi]} ✓`);
+    const next = targets.slice(pos + 1).find(i => !isDone(i)) ?? targets.find(i => !isDone(i));
+    if (next != null) { draft.pg = next; window.scrollTo(0, 0); }
+    renderPeer(q, live, MYANS[q.id] || mine);
+  };
   const sb = $('#submitBtn'); if (sb) sb.onclick = () => submit(q, sb);
+}
+// save peer ratings without leaving the page (used for 一次評一組)
+async function savePeer(q, btn) {
+  const prev = MYANS[q.id], K = q.criteria.length;
+  const a = { questionId: q.id, uid, studentId: me.studentId, name: me.name, choice: [], text: '', image: null, at: serverTimestamp(), edits: prev ? (prev.edits || 0) + 1 : 0 };
+  a.group = draft.group == null ? -1 : draft.group;
+  a.items = Object.entries(draft.r).map(([g, v]) => ({ g: Number(g), s: v.s, c: (v.c || '').trim().slice(0, 500) }))
+    .filter(x => x.g !== a.group && x.s.length === K && x.s.every(v => v));
+  btn.disabled = true;
+  try { await setDoc(doc(db, 'courses', courseId, 'answers', q.id + '_' + uid), a); return true; }
+  catch (e) { console.error(e); toast(e.code === 'permission-denied' ? '這題已經關閉作答' : '送出失敗，請再試一次'); btn.disabled = false; return false; }
 }
 function peerResultCard(q, mine) {
   const st = q.stats.groups, K = q.criteria.length, g = mine ? mine.group : -1;
   if (g >= 0 && st[g]) {
     const x = st[g];
-    return `<div class="card" style="background:#f4faf8"><h3>${esc(q.groups[g])} 的結果</h3>
+    return `<div class="card" style="background:#eef6fd"><h3>${esc(q.groups[g])} 的結果</h3>
       ${x.n ? `<div class="row" style="gap:24px;margin:8px 0"><div class="stat"><span class="small muted">平均總分</span><span class="big-score">${x.total}</span></div><div class="stat"><span class="small muted">名次</span><span class="big-score">${x.rank}</span></div><div class="stat"><span class="small muted">評分人數</span><span class="big-score" style="color:var(--muted)">${x.n}</span></div></div>
       ${q.criteria.map((c, k) => barsHTML([c + `（滿分 ${Number(((q.scales || [])[k] || {}).max) || q.max}）`], [x.avg[k]], Number(((q.scales || [])[k] || {}).max) || q.max, [], false)).join('').replace(/（\d+%）/g, '').replace(/<b>[A-J]\.<\/b> /g, '')}
       <p class="small muted">平均總分滿分 ${q.criteria.reduce((t, _, k) => t + (Number(((q.scales || [])[k] || {}).max) || q.max), 0)}。</p>
       ${(x.comments || []).length ? '<h3 style="margin-top:10px">同學評語（匿名）</h3>' + x.comments.map(c => `<div class="small" style="margin:4px 0">・${esc(c)}</div>`).join('') : ''}` : '<p class="muted">還沒有人評你的組。</p>'}</div>`;
   }
   const rows = q.groups.map((name, i) => ({ name, ...st[i] })).filter(x => x.n).sort((a, b) => a.rank - b.rank);
-  return `<div class="card" style="background:#f4faf8"><h3>各組結果</h3><table class="rank-table"><tr><th>組別</th><th>平均總分</th><th>名次</th></tr>${rows.map(x => `<tr><td>${esc(x.name)}</td><td>${x.total}</td><td>${x.rank}</td></tr>`).join('')}</table></div>`;
+  return `<div class="card" style="background:#eef6fd"><h3>各組結果</h3><table class="rank-table"><tr><th>組別</th><th>平均總分</th><th>名次</th></tr>${rows.map(x => `<tr><td>${esc(x.name)}</td><td>${x.total}</td><td>${x.rank}</td></tr>`).join('')}</table></div>`;
 }
 
 async function submit(q, sb) {
@@ -714,11 +761,11 @@ function renderDisc() {
     return;
   }
   if (!openTop) {
-    $('#pane').innerHTML = (on ? '<button class="primary fab-plus" id="ntBtn" title="發起討論">＋</button>' : '<p class="small muted" style="text-align:center">討論區目前關閉</p>') +
+    $('#pane').innerHTML = (on ? '<button class="primary fab-plus" id="ntBtn" title="發起討論">＋</button>' : '') +
       (TOPS.length ? TOPS.map(t => {
         const n = POSTS.filter(p => p.tid === t.id).length, mine = POSTS.some(p => p.tid === t.id && p.uid === uid);
         return `<div class="topic-card" data-top="${t.id}"><div class="row small muted" style="gap:6px"><span>${esc(t.name || course.teacherName || '老師')}</span>· ${ymd(t.at)}<div class="spacer"></div>${mine ? '<span class="chip done">已回覆</span>' : ''}${n} 則回覆</div><div style="font-weight:600;font-size:16px;margin-top:4px">${esc(t.title)}</div></div>`;
-      }).join('') : emptyState('還沒有討論', on ? '按右下角 ＋ 發起第一個討論' : '老師開放討論區後就可以發言', '💬').replace(/<button class="fab"[^>]*>↻<\/button>/, ''));
+      }).join('') : (on ? emptyState('目前沒有討論', '你可以在這與其他人進行討論，按右下角 ＋ 發起', '💬') : emptyState('回饋功能關閉中', '老師開啟後才能使用回饋功能', '🔒')).replace(/<button class="fab"[^>]*>↻<\/button>/, ''));
     const nb = $('#ntBtn'); if (nb) nb.onclick = () => { newTopic = true; render(); };
     $$('#pane [data-top]').forEach(el => el.onclick = () => { openTop = el.dataset.top; render(); window.scrollTo(0, 0); });
     return;

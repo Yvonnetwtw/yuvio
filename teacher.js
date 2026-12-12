@@ -46,9 +46,9 @@ fb.onAuthStateChanged(auth, u => {
 
 // ---------- routing ----------
 window.onhashchange = () => user && route();
-function route() {
-  const m = location.hash.match(/^#c\/(\w+)/);
-  if (m) return openCourse(m[1]);
+async function route() {
+  const m = location.hash.match(/^#c\/(\w+)(?:\/(\w))?/);
+  if (m) { await openCourse(m[1]); if (m[2]) { tab = m[2]; renderAll(); history.replaceState(null, '', '#c/' + m[1]); } return; }
   closeCourse(); document.body.classList.remove('present'); loadCourses();
 }
 
@@ -59,12 +59,16 @@ async function loadCourses() {
   try {
     const snap = await getDocs(query(collection(db, 'courses'), where('owner', '==', user.uid)));
     const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.semester || '').localeCompare(a.semester || '') || a.name.localeCompare(b.name));
-    $('#courseGrid').innerHTML = list.length ? list.map(c => `
-      <div class="card course-card" data-id="${c.id}">
-        <div class="row"><span class="pill brand">${esc(c.semester || '—')}</span><div class="spacer"></div><span class="code muted">${c.code}</span></div>
-        <h3 style="margin:10px 0 6px">${esc(c.name)}</h3>
-      </div>`).join('') : '<p class="muted">還沒有課程。按「＋ 新增課程」開始。</p>';
-    $$('.course-card').forEach(el => el.onclick = () => location.hash = 'c/' + el.dataset.id);
+    const sems = [...new Set(list.map(c => c.semester || '其他'))];
+    $('#courseGrid').innerHTML = list.length ? sems.map(sem => `<div class="sem-line"><i></i>學期 ${esc(sem)}</div><div class="zcourses">` +
+      list.filter(c => (c.semester || '其他') === sem).map(c => `
+      <div class="zcourse" data-id="${c.id}">
+        <div class="zc-n">課程人數：${c.studentCount || 0}</div>
+        <div class="zc-name">${esc(c.name)}</div>
+        <div class="zc-code">${esc(c.code)}</div>
+        <div class="zc-btns"><button data-go="r">開啟點名</button><button data-go="">進入課程</button></div>
+      </div>`).join('') + '</div>').join('') : '<p class="muted">還沒有課程。按「＋ 新增課程」開始。</p>';
+    $$('.zcourse').forEach(el => el.onclick = e => { const b = e.target.closest('[data-go]'); location.hash = 'c/' + el.dataset.id + (b && b.dataset.go ? '/' + b.dataset.go : ''); });
   } catch (e) {
     console.error(e);
     $('#newCourseBtn').classList.add('hidden');
@@ -163,7 +167,10 @@ function syncCount() {
   clearTimeout(cntT); cntT = setTimeout(() => updateDoc(doc(db, 'courses', C.id), { studentCount: n }).catch(() => {}), 1500);
 }
 
-$$('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderAll(); });
+$$('.tabs button').forEach(b => b.onclick = () => {
+  if (b.dataset.tab === 'q') { curFolder = null; selMode = false; selSet = new Set(); if ($('#qSearch')) $('#qSearch').value = ''; if (selQ) { tab = 'q'; selectQ(null); } }
+  tab = b.dataset.tab; renderAll();
+});
 function renderAll() {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   ['a', 'q', 'd', 'r', 's', 't', 'x'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
@@ -186,21 +193,21 @@ function loadCounts(list) {
 }
 setInterval(() => { if (C && tab === 'q' && !selQ && Q.some(q => q.status === 'live')) loadCounts(Q.filter(q => q.status === 'live')); }, 15000);
 function qCardHTML(q, showFolder) {
-  const live = q.status === 'live';
-  const st = live ? '<span class="pill live">● 作答中</span>' : q.status === 'closed' ? '<span class="pill closed">已結束</span>' : '';
+  const live = effStatus(q) === 'live';
+  const st = effStatus(q) === 'live' ? '<span class="qc-live">開放作答中</span>' : statusPill(q);
   const box = selMode ? `<input type="checkbox" class="selbox" data-sel="${q.id}" ${selSet.has(q.id) ? 'checked' : ''}>` : '';
-  const more = [['open', '📊 查看結果'], ['edit', '✏️ 編輯'], ['dup', '⧉ 複製'], ['move', '📁 移至資料夾'], [q.showResult ? 'hide' : 'reveal', q.showResult ? '🙈 隱藏學生端結果' : '📢 公布結果給學生'], ['reset', '🧹 清除作答'], ['del', '🗑 刪除']]
-    .map(([a, l]) => `<button data-qa="${a}" class="${a === 'del' || a === 'reset' ? 'danger' : ''}">${l}</button>`).join('');
+  const more = [['edit', '編輯'], ['dup', '複製'], ['move', '移至...'], ['csv', '下載數據'], ['del', '刪除']]
+    .map(([a, l]) => `<button data-qa="${a}">${l}</button>`).join('');
   return `<div class="qcard ${live ? 'is-live' : ''} ${flashId === q.id ? 'flash' : ''}" data-id="${q.id}"${lastSaved === q.id ? ' data-last' : ''}>
     <div class="qc-side">
-      <button class="qc-btn ${live ? 'stop' : ''}" data-qa="${live ? 'stop' : 'start'}"><span class="ic">${live ? '■' : '▶'}</span>${live ? '結束作答' : '開放作答'}</button>
-      <button class="qc-btn" data-qa="open"><span class="ic">📊</span>結果</button>
+      <button class="qc-btn ${live ? 'stop' : ''}" data-qa="${live ? 'stop' : 'start'}" title="${live ? '結束這一題的作答' : '開放給學生回答這個題目'}"><span class="ic">${live ? '■' : '▶'}</span>${live ? '結束作答' : '開放作答'}</button>
+      ${live ? '' : `<button class="qc-btn ${effStatus(q) === 'sched' ? 'sched' : ''}" data-qa="sched" title="預先排定開放作答的時間"><span class="ic">⏰</span>排程</button>`}
     </div>
     <div class="qc-main">
       <div class="qc-head">${box}<b>${TYPE_LABEL[q.type]}</b>${st}${showFolder && q.folder ? `<span class="small muted">📁 ${esc(q.folder)}</span>` : ''}<div class="spacer"></div>
         <span class="qc-n">👤 已作答：${CNT[q.id] ?? '…'} 人</span>
         <div class="dd"><button class="qc-more" data-more>☰ 更多</button><div class="dd-menu right hidden">${more}</div></div></div>
-      <div class="qc-body" data-qa="${selMode ? 'sel' : 'open'}">${esc(q.title)}${q.image ? ' <span class="muted small">🖼</span>' : ''}</div>
+      <div class="qc-body" data-qa="${selMode ? 'sel' : 'open'}" title="點擊題目可以觀看作答結果">${esc(q.title)}${q.image ? ' <span class="muted small">🖼</span>' : ''}${(q.type === 'quiz' || q.type === 'survey') && (q.items || []).length ? `<div class="qc-sub">${q.items.slice(0, 6).map((it, i) => `<div>${i + 1}. ${TYPE_LABEL[it.type]} ${esc(it.title)}</div>`).join('')}</div>` : ''}</div>
     </div></div>`;
 }
 function renderQList() {
@@ -211,30 +218,32 @@ function renderQList() {
   if (s) {
     shown = Q.filter(q => (q.title + (q.folder || '')).toLowerCase().includes(s));
     html = `<div class="crumb-line small muted">搜尋「${esc(s)}」：${shown.length} 題</div>` + (shown.map(q => qCardHTML(q, true)).join('') || '<p class="muted">找不到題目</p>');
-    $('#crumb').classList.add('hidden');
+    setBankTitle(null);
   } else if (curFolder) {
     shown = Q.filter(q => q.folder === curFolder);
-    $('#crumb').classList.remove('hidden');
-    $('#crumb').innerHTML = `<a href="#" data-crumb>課程題庫</a><span class="muted">›</span><b>📁 ${esc(curFolder)}</b><span class="small muted">${shown.length} 題</span><div class="spacer"></div>
-      <button class="small ghost" id="fRename">重新命名</button><button class="small ghost danger" id="fDel">刪除資料夾</button>`;
+    setBankTitle(curFolder);
     html = shown.map(q => qCardHTML(q)).join('') || `<div class="empty-bank">這個資料夾還沒有題目。<br>按「＋ 新增題目」會直接建在這裡，或用「搬移題目」把題目移進來。</div>`;
   } else {
     shown = Q.filter(q => !q.folder);
-    $('#crumb').classList.add('hidden');
+    setBankTitle(null);
     const cnt = f => Q.filter(q => q.folder === f).length;
-    html = `<div class="fcard"><div class="fc-head"><span>📁 資料夾</span><div class="spacer"></div><span>📚 題目數：${Q.length} 題</span></div>
-      ${folders.length ? folders.map(f => `<div class="fc-row" data-f="${esc(f)}"><span>📁 ${esc(f)}</span><div class="spacer"></div><span class="small muted">${cnt(f)} 題</span><span class="muted">›</span></div>`).join('')
-        : '<div class="fc-row muted small" style="cursor:default">還沒有資料夾，按上方「📁 新增資料夾」建立。</div>'}</div>`;
-    html += (shown.length && folders.length ? '<div class="crumb-line small muted">未分類題目</div>' : '') + shown.map(q => qCardHTML(q)).join('');
+    html = folders.map(f => `<div class="fcard" data-f="${esc(f)}"><div class="fc-head"><span>📁 資料夾</span><div class="spacer"></div><span>📚 題目數：${cnt(f)} 題</span>
+        <div class="dd"><button class="fc-more" data-fmore>☰ 更多</button><div class="dd-menu right hidden"><button data-fa="rename">重新命名</button><button data-fa="del">刪除</button></div></div></div>
+      <div class="fc-row">${esc(f)}</div></div>`).join('');
+    html += shown.map(q => qCardHTML(q)).join('');
     if (!Q.length) html += '<div class="empty-bank">還沒有題目，按左上「＋ 新增題目」開始出題。</div>';
   }
   $('#qList').innerHTML = html;
   loadCounts(shown || []);
   // wire up
-  $$('#qList .fc-row[data-f]').forEach(el => el.onclick = () => { curFolder = el.dataset.f; renderQList(); });
-  const cr = $('#crumb [data-crumb]'); if (cr) cr.onclick = e => { e.preventDefault(); curFolder = null; renderQList(); };
-  if ($('#fRename')) $('#fRename').onclick = () => renameFolder(curFolder);
-  if ($('#fDel')) $('#fDel').onclick = () => deleteFolder(curFolder);
+  $$('#qList .fcard[data-f]').forEach(el => {
+    const f = el.dataset.f;
+    el.onclick = e => { if (e.target.closest('.dd')) return; curFolder = f; renderQList(); };
+    const mb = el.querySelector('[data-fmore]');
+    mb.onclick = e => { e.stopPropagation(); const m = mb.nextElementSibling, was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); };
+    el.querySelectorAll('[data-fa]').forEach(b => b.onclick = e => { e.stopPropagation(); closeMenus(); if (b.dataset.fa === 'rename') renameFolder(f); else deleteFolder(f); });
+  });
+
   $$('#qList .qcard').forEach(card => {
     const q = Q.find(x => x.id === card.dataset.id);
     card.querySelectorAll('[data-qa]').forEach(b => b.onclick = e => { e.stopPropagation(); closeMenus(); cardAction(q, b.dataset.qa).catch(fail); });
@@ -243,9 +252,37 @@ function renderQList() {
     const sb = card.querySelector('.selbox'); if (sb) sb.onclick = e => { e.stopPropagation(); toggleSel(q.id); };
   });
   $('#bulkBar').classList.toggle('hidden', !selMode);
+  renderLiveDock();
   $('#selN').textContent = selSet.size;
   $('#folders').innerHTML = folderNames().map(f => `<option value="${esc(f)}">`).join('');
   if (flashId) { const el = $(`#qList .qcard[data-id="${flashId}"]`); if (el) el.scrollIntoView({ block: 'center' }); flashId = null; }
+}
+function setBankTitle(folder) {
+  const el = $('#fCrumb');
+  $('#newFolderBtn').classList.toggle('hidden', !!folder);
+  if (!folder) { el.innerHTML = '<div class="spacer"></div><b>課程題庫</b><div class="spacer"></div>'; return; }
+  el.innerHTML = `<a href="#" data-crumb>← 返回課程題庫</a><div class="spacer"></div><b>📁 ${esc(folder)}</b><div class="spacer"></div><span style="width:120px"></span>`;
+  el.querySelector('[data-crumb]').onclick = e => { e.preventDefault(); curFolder = null; renderQList(); };
+}
+let dockOpen = false;
+function bigPick(name) {
+  const o = document.createElement('div'); o.className = 'qr-big';
+  o.innerHTML = `<div class="small muted">🎲 抽到</div><div style="font-size:80px;font-weight:800;color:var(--brand)">${esc(name)}</div><div class="small muted">點一下關閉</div>`;
+  o.onclick = () => o.remove(); document.body.appendChild(o);
+}
+function renderLiveDock() {
+  const el = $('#liveDock'); if (!el || !C) return;
+  const live = Q.filter(q => effStatus(q) === 'live');
+  el.classList.toggle('hidden', !live.length || !!selQ);
+  if (!live.length) return;
+  el.innerHTML = `<button class="ld-head" data-ld="toggle"><span>${dockOpen ? '︿' : '﹀'}</span>📱 開放作答中 ${live.length} 題</button>` +
+    (dockOpen ? live.map(q => `<div class="ld-item"><button data-ld="stop" data-id="${q.id}">■<br><span>結束</span></button><div data-ld="open" data-id="${q.id}"><div class="small">${TYPE_LABEL[q.type]}</div>${esc(q.title.slice(0, 40))}</div></div>`).join('') : '');
+  el.querySelectorAll('[data-ld]').forEach(b => b.onclick = () => {
+    const q = Q.find(x => x.id === b.dataset.id);
+    if (b.dataset.ld === 'toggle') { dockOpen = !dockOpen; renderLiveDock(); }
+    else if (b.dataset.ld === 'stop' && q) qAction(q, 'stop').catch(fail);
+    else if (b.dataset.ld === 'open' && q) { dockOpen = false; tab = 'q'; selectQ(q.id); renderAll(); }
+  });
 }
 function toggleSel(id) { selSet.has(id) ? selSet.delete(id) : selSet.add(id); renderQList(); }
 function closeMenus() { $$('.dd-menu').forEach(m => m.classList.add('hidden')); }
@@ -254,6 +291,8 @@ async function cardAction(q, act) {
   if (!q) return;
   if (act === 'sel') return toggleSel(q.id);
   if (act === 'open') return selectQ(q.id);
+  if (act === 'sched') return openSched(q);
+  if (act === 'csv') return questionCsvLoad(q);
   if (act === 'move') {
     const f = await pickFolder(`把「${q.title.slice(0, 20)}」移到…`, q.folder || '');
     if (f === null) return;
@@ -278,7 +317,8 @@ async function renameFolder(f) {
     const b = writeBatch(db);
     Q.filter(q => q.folder === f).forEach(q => b.update(dref('questions', q.id), { folder: n }));
     b.update(doc(db, 'courses', C.id), { folders: [...new Set([...(C.folders || []).filter(x => x !== f), n])] });
-    await b.commit(); curFolder = n; toast('已重新命名');
+    if (curFolder === f) curFolder = n;
+    await b.commit(); toast('已重新命名');
   } catch (e) { fail(e); }
 }
 async function deleteFolder(f) {
@@ -304,8 +344,11 @@ function pickFolder(title, current) {
     $('#fmClose').onclick = () => done(null);
   });
 }
+$('#newMenuBtn').onclick = e => { e.stopPropagation(); const m = $('#newMenu'), was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); };
+$('#quickBtn').onclick = () => { closeMenus(); openEditor(null, 'quick'); };
+$('#selExport').onclick = e => { e.preventDefault(); closeMenus(); selMode = true; selSet = new Set(); renderQList(); toast('勾選要匯出的題目，再按「匯出至其他課程…」'); };
 $('#moveMenuBtn').onclick = e => { e.stopPropagation(); const m = $('#moveMenu'), was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); };
-$('#backBank').onclick = () => selectQ(null);
+$('#backBank').onclick = e => { e.preventDefault(); selectQ(null); };
 $('#qrBig').onclick = () => {
   const o = document.createElement('div'); o.className = 'qr-big';
   o.innerHTML = `<img src="${$('#qrImg0').src}"><div class="joincode">${esc(C.code)}</div><div class="muted">${esc($('#url0').textContent)}</div><div class="small muted">點一下關閉</div>`;
@@ -321,6 +364,7 @@ function selectQ(id) {
     CNT[id] = ANS.length; renderDetail(); syncStats();
   }, fail) : null;
   $('#qBank').classList.toggle('hidden', !!id); $('#qMain').classList.toggle('hidden', !id);
+  renderLiveDock();
   if (!id) window.scrollTo(0, 0);
   renderQList(); renderDetail();
 }
@@ -381,34 +425,102 @@ function syncStats() {
   clearTimeout(statsT); statsT = setTimeout(() => updateDoc(dref('questions', q.id), { stats }).catch(fail), 800);
 }
 
-// ---------- question detail ----------
+// ---------- question detail (Zuvio-style 檢討頁面) ----------
+const DISP_KEYS = [['roster', '全班名單'], ['dist', '成績分布'], ['votes', '票數統計'], ['text', '問答內容'], ['names', '作答人名'], ['correct', '正確答案']];
+let DISP = (() => { try { return { roster: true, dist: true, votes: true, text: true, names: false, correct: false, ...JSON.parse(localStorage.getItem('yuvio_disp') || '{}') }; } catch { return { roster: true, dist: true, votes: true, text: true, names: false, correct: false }; } })();
+let histW = 10;
+const OPT_COLORS = ['#8bc34a', '#5b9bd5', '#f0c419', '#e05252', '#9c7bd1', '#f39c4a', '#4db6ac', '#a1887f', '#f06292', '#90a4ae'];
+function pieSVG(counts, size = 170) {
+  const tot = counts.reduce((a, b) => a + b, 0), r = size / 2 - 4, c = size / 2;
+  if (!tot) return `<svg width="${size}" height="${size}"><circle cx="${c}" cy="${c}" r="${r}" fill="#f3f5f7" stroke="#c9d1d9" stroke-dasharray="4 4"/></svg>`;
+  let ang = -Math.PI / 2, out = '';
+  counts.forEach((n, i) => {
+    if (!n) return;
+    const col = OPT_COLORS[i % OPT_COLORS.length];
+    if (n === tot) { out += `<circle cx="${c}" cy="${c}" r="${r}" fill="${col}"/>`; return; }
+    const a2 = ang + 2 * Math.PI * n / tot, large = a2 - ang > Math.PI ? 1 : 0;
+    out += `<path d="M${c},${c} L${c + r * Math.cos(ang)},${c + r * Math.sin(ang)} A${r},${r} 0 ${large} 1 ${c + r * Math.cos(a2)},${c + r * Math.sin(a2)} Z" fill="${col}" stroke="#fff" stroke-width="1.5"/>`;
+    ang = a2;
+  });
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${out}</svg>`;
+}
+// one choice question: pie + option boxes; names per option when 作答人名 is on
+function voteBlock(options, pick, correct) {
+  const counts = options.map((_, j) => pick.filter(p => p.choice.includes(j)).length), n = pick.length;
+  const showOk = DISP.correct && correct && correct.length;
+  let h = '';
+  if (DISP.votes) h += `<div class="vc-body"><div class="vc-pie">${pieSVG(counts)}</div><div class="vc-opts">` + options.map((o, j) => {
+    const ok = showOk && correct.includes(j);
+    return `<div class="opt-wrap"><span class="ob-i">${ok ? '<span class="zj">正解</span>' : j + 1}</span><div class="opt-box ${ok ? 'ok' : ''}" style="border-left-color:${OPT_COLORS[j % OPT_COLORS.length]}"><div class="ob-t">${esc(o)}</div>
+      <div class="ob-v">${counts[j]}票<br><span class="small">(${n ? (counts[j] * 100 / n).toFixed(2) : '0.00'}%)</span></div>
+      <button class="ob-dice" data-dice="${esc(JSON.stringify(pick.filter(p => p.choice.includes(j)).map(p => p.name)))}" title="從選這個答案的同學隨機抽一位">🎲</button></div>
+      ${DISP.names ? `<div class="ob-names">${pick.filter(p => p.choice.includes(j)).map(p => `<span>${esc(p.name)}</span>`).join('') || '<span class="muted">—</span>'}</div>` : ''}</div>`;
+  }).join('') + '</div></div>';
+  if (DISP.names && correct && correct.length && DISP.correct) {
+    const right = pick.filter(p => sameSet(p.choice, correct)), wrong = pick.filter(p => !sameSet(p.choice, correct));
+    h += `<div class="rw-names"><div><b class="ok-c">答對 ${right.length} 人</b>：${right.map(p => esc(p.name)).join('、') || '—'}</div><div><b class="no-c">答錯 ${wrong.length} 人</b>：${wrong.map(p => esc(p.name)).join('、') || '—'}</div></div>`;
+  }
+  return h;
+}
+function textBlock(list) {   // list: [{name, sid, text, image, extra}]
+  if (!DISP.text) return '';
+  if (!list.length) return '<p class="muted small">等待學生作答…</p>';
+  return '<div class="answers">' + list.map(a => `<div class="ans">${a.image ? `<img src="${a.image}" loading="lazy" data-lb>` : ''}${a.text ? `<div class="txt">${esc(a.text)}</div>` : ''}
+    ${DISP.names ? `<div class="who">${esc(a.name)} · ${esc(a.sid)}</div>` : ''}${a.extra || ''}</div>`).join('') + '</div>';
+}
+function histHTML(q) {
+  const max = (q.items || []).reduce((s, it) => s + (Number(it.points) || 0), 0);
+  const sc = ANS.map(a => quizScore(q, a).total), bins = [];
+  for (let lo = 0; lo < Math.max(max, 1); lo += histW) bins.push({ lo, hi: lo + histW, n: 0 });
+  if (bins.length > 1) { const last = bins[bins.length - 1]; last.top = true; }
+  sc.forEach(v => { const b = bins.find((x, i) => v < x.hi || i === bins.length - 1); if (b) b.n++; });
+  const srt = [...sc].sort((a, b) => a - b), N = sc.length, mean = N ? sc.reduce((a, b) => a + b, 0) / N : 0;
+  const sd = N ? Math.sqrt(sc.reduce((t, v) => t + (v - mean) ** 2, 0) / N) : 0;
+  const med = N ? (N % 2 ? srt[(N - 1) / 2] : (srt[N / 2 - 1] + srt[N / 2]) / 2) : 0;
+  const freq = {}; sc.forEach(v => freq[v] = (freq[v] || 0) + 1); const mode = N ? Number(Object.entries(freq).sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0]) : 0;
+  const statsRow = `<div class="zstats">${[['平均', mean.toFixed(2)], ['最高分', N ? srt[N - 1] : 0], ['最低分', N ? srt[0] : 0], ['眾數', mode], ['中位數', med.toFixed(2)], ['標準差', sd.toFixed(2)], ['變異係數', mean ? (sd / mean).toFixed(2) : '0.00']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+  const top = Math.max(1, ...bins.map(b => b.n));
+  return `<div class="hist-card"><div class="row"><span class="small">更改組距</span>${[5, 10, 15].map(w => `<button class="hw-btn ${w === histW ? 'on' : ''}" data-hw="${w}">${w}</button>`).join('')}<div class="spacer"></div><b>成績分布</b><div class="spacer"></div>
+    <span class="small muted">滿分 ${max}</span></div>
+    <div class="hist">${bins.map(b => `<div class="hb"><span class="hn">${b.n}人</span><div class="hbar" style="height:${b.n / top * 150}px"></div><span class="hl">${b.top ? b.lo + '以上' : b.lo + '-' + b.hi}</span></div>`).join('')}</div></div>` + statsRow;
+}
 function renderDetail() {
   if (!C) return;
   const q = Q.find(x => x.id === selQ);
   $('#qBank').classList.toggle('hidden', !!q); $('#qMain').classList.toggle('hidden', !q);
   $('#qDetail').classList.toggle('hidden', !q);
   if (!q) return;
-  const correct = KEYS[q.id] || [];
-  $('#qStatus').innerHTML = q.status === 'live' ? '<span class="pill live">● 作答中</span>' : q.status === 'closed' ? '<span class="pill closed">已結束</span>' : '<span class="pill">未開始</span>';
+  const es = effStatus(q);
+  $('#qStatus').innerHTML = statusPill(q);
   $('#qType').textContent = TYPE_LABEL[q.type];
-  $('#qFolder').textContent = q.folder || '';
+  $('#qFolder').textContent = q.folder ? '📁 ' + q.folder : '';
   $('#qtitle').textContent = q.title;
   $('#qImg').classList.toggle('hidden', !q.image); if (q.image) $('#qImg').src = q.image;
   $('#nAns').textContent = ANS.length;
 
-  const btn = (label, act, cls = '') => `<button class="${cls}" data-act="${act}">${label}</button>`;
-  $('#qControls').innerHTML =
-    (q.status === 'live' ? btn('■ 結束作答', 'stop', 'live') : btn('▶ 開始作答', 'start', 'primary')) +
-    (q.showResult ? btn('隱藏學生端結果', 'hide') : btn('公布結果給學生', 'reveal')) +
-    btn('投影模式', 'present') + '<div class="spacer"></div>' +
-    btn('編輯', 'edit') + btn('複製', 'dup') + btn('清除作答', 'reset', 'danger') + btn('刪除', 'del', 'danger');
-  $$('#qControls button').forEach(b => b.onclick = () => qAction(q, b.dataset.act).catch(fail));
+  const live = es === 'live';
+  $('#qSideBtns').innerHTML = `<button data-act="present">🖥 投影模式</button><button data-act="${live ? 'stop' : 'start'}" class="${live ? 'live' : ''}">${live ? '■ 結束作答' : '▶ 開放作答'}</button>
+    <button data-act="sched">⏰ 排程</button><button data-act="edit">✏️ 編輯題目</button>`;
+  $('#gradeBtn').classList.toggle('hidden', q.type !== 'quiz');
+  $('#gradeBtn').onclick = () => detailAction(q, 'grade');
+  const mgmt = [['lockToggle', `<span class="cbx">${q.lock ? '' : '✓'}</span> 可改答案多次交卷`], [q.showResult ? 'hide' : 'reveal', q.showResult ? '🙈 隱藏學生端結果' : '📢 公布結果給學生'], ['reset', '🧹 清除全部紀錄']];
+  $('#qBar').innerHTML = `<button data-act="pick">🎲 隨機抽點</button>
+    <div class="dd"><button data-dd>顯示資訊 ▾</button><div class="dd-menu hidden disp-menu">${DISP_KEYS.filter(([k]) => k !== 'dist' || q.type === 'quiz').map(([k, l]) => `<label><input type="checkbox" data-disp="${k}" ${DISP[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+    <div class="dd"><button data-dd>答案管理 ▾</button><div class="dd-menu hidden">${mgmt.map(([a, l]) => `<button data-act="${a}">${l}</button>`).join('')}</div></div>
+    <button data-act="csv">⬇ 下載數據</button>`;
+  $$('#qSideBtns [data-act], #qBar [data-act]').forEach(b => b.onclick = e => { e.stopPropagation(); closeMenus(); detailAction(q, b.dataset.act).catch(fail); });
+  $$('#qBar [data-dd]').forEach(b => b.onclick = e => { e.stopPropagation(); const m = b.nextElementSibling, was = !m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', was); });
+  $$('#qBar [data-disp]').forEach(c => { c.onclick = e => e.stopPropagation(); c.onchange = () => { DISP[c.dataset.disp] = c.checked; try { localStorage.setItem('yuvio_disp', JSON.stringify(DISP)); } catch { } renderDetail(); $(`#qBar [data-disp="${c.dataset.disp}"]`).closest('.dd-menu').classList.remove('hidden'); }; });
 
+  // 全班名單: blue = 已作答, grey = 未作答
+  const done = new Set(ANS.map(a => a.studentId)), roster = studentList();
+  $('#qRoster').classList.toggle('hidden', !DISP.roster);
+  $('#qRoster').innerHTML = roster.map(s => `<span class="${done.has(s.studentId) ? 'did' : ''}" title="${esc(s.studentId)}">${esc(s.name)}</span>`).join('') || '<span class="muted">還沒有學生加入</span>';
+
+  const correct = KEYS[q.id] || [];
   let html = '';
   if (q.type === 'single' || q.type === 'multi') {
-    html += barsHTML(q.options, countsFor(q, ANS), ANS.length, correct, q.showResult || q.status === 'closed');
-    html += '<details class="noprez" style="margin-top:12px"><summary class="small muted">個別作答</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>答案</th><th>時間</th></tr>' +
-      ANS.map(a => `<tr><td>${esc(a.studentId)}</td><td>${esc(a.name)}</td><td>${(a.choice || []).map(i => LETTERS[i]).join(', ')}</td><td class="muted">${fmtTime(a.at)}</td></tr>`).join('') + '</table></details>';
+    html += `<div class="vote-card"><div class="vc-head"><b>${TYPE_LABEL[q.type]}</b></div>${voteBlock(q.options, ANS.map(a => ({ name: a.name, choice: a.choice || [] })), correct)}</div>`;
   } else if (q.type === 'quiz') {
     html += quizResultsHTML(q);
   } else if (q.type === 'peer') {
@@ -416,63 +528,111 @@ function renderDetail() {
   } else if (q.type === 'survey') {
     html += surveyResultsHTML(q);
   } else {
-    html += '<div class="answers">' + ANS.map(a => `<div class="ans">
-      ${a.image ? `<img src="${a.image}" loading="lazy" data-lb>` : ''}
-      ${a.text ? `<div class="txt">${esc(a.text)}</div>` : ''}
-      <div class="who">${esc(a.name)} · ${esc(a.studentId)} · ${fmtTime(a.at)}</div></div>`).join('') + '</div>';
-    if (!ANS.length) html += '<p class="muted">等待學生作答…</p>';
+    html += textBlock(ANS.map(a => ({ name: a.name, sid: a.studentId, text: a.text, image: a.image })));
   }
   $('#results').innerHTML = html;
   $$('#results img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
+  $$('#results [data-hw]').forEach(b => b.onclick = () => { histW = Number(b.dataset.hw); renderDetail(); });
+  $$('#results [data-dice]').forEach(b => b.onclick = () => { const L = JSON.parse(b.dataset.dice); if (!L.length) return toast('沒有同學選這個答案'); const a = new Uint32Array(1); crypto.getRandomValues(a); bigPick(L[a[0] % L.length]); });
   $$('#results input.manual').forEach(inp => inp.onchange = () => {
     const v = inp.value === '' ? null : Math.max(0, Number(inp.value));
     updateDoc(dref('keys', q.id), { ['manual.' + inp.dataset.uid + '_' + inp.dataset.i]: v }).then(() => toast('已儲存分數')).catch(fail);
   });
-
-  const done = new Set(ANS.map(a => a.studentId));
-  const un = studentList().filter(s => !done.has(s.studentId));
-  $('#nUn').textContent = un.length;
-  $('#unans').innerHTML = un.map(s => `${esc(s.name)}（${esc(s.studentId)}）`).join('、') || '全部都作答了';
 }
-
+async function questionCsvLoad(q) {
+  const snap = await getDocs(query(col('answers'), where('questionId', '==', q.id)));
+  questionCsv(q, snap.docs.map(d => d.data()));
+}
+async function detailAction(q, act) {
+  if (act === 'pick') return $('#pickBtn').click();
+  if (act === 'sched') return openSched(q);
+  if (act === 'csv') return questionCsv(q, ANS);
+  if (act === 'lockToggle') return updateDoc(dref('questions', q.id), { lock: !q.lock }).then(() => toast(q.lock ? '已改成：可改答案多次交卷' : '已改成：交卷一次就不能改答案'));
+  if (act === 'grade') { const el = $('#results details'); if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth' }); } return; }
+  return qAction(q, act);
+}
+function questionCsv(q, ANS = window.__ANS || []) {
+  const items = q.items || [];
+  const head = ['學號', '姓名', ...(q.type === 'quiz' || q.type === 'survey' ? items.map((it, i) => `第${i + 1}題`) : ['答案']), ...(q.type === 'quiz' ? ['總分'] : (q.type === 'single' || q.type === 'multi') ? ['正確'] : []), '作答時間'];
+  const ans = a => (q.type === 'quiz' || q.type === 'survey') ? items.map((it, i) => { const x = (a.items || [])[i] || {}; return it.type === 'text' ? (x.text || '') : (x.choice || []).map(j => j + 1).join(','); })
+    : q.type === 'peer' ? [(a.items || []).map(r => `${q.groups[r.g]}:${(r.s || []).join('/')}`).join(' ')]
+    : [(q.type === 'single' || q.type === 'multi') ? (a.choice || []).map(j => j + 1).join(',') : (a.text || '') + (a.image ? ' [照片]' : '')];
+  const extra = a => q.type === 'quiz' ? [quizScore(q, a).total] : (q.type === 'single' || q.type === 'multi') ? [(KEYS[q.id] || []).length ? (sameSet(a.choice, KEYS[q.id]) ? '✓' : '✗') : ''] : [];
+  const rows = [...ANS].sort((a, b) => a.studentId.localeCompare(b.studentId)).map(a => [a.studentId, a.name, ...ans(a), ...extra(a), isoTime(a.at)]);
+  download(`${C.name}_${q.title.slice(0, 20)}.csv`, '﻿' + [head, ...rows].map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+}
 function quizResultsHTML(q) {
-  const kx = KEYX[q.id] || {}, ki = keyItems(q), st = statsFor(q, ANS);
-  const max = (q.items || []).reduce((s, it) => s + (Number(it.points) || 0), 0);
-  let h = `<div class="row" style="gap:26px;margin:12px 0 4px">
-    <div class="stat"><span class="small muted">平均</span><span class="bignum">${st.avg}</span></div>
-    <div class="stat"><span class="small muted">最高</span><span class="bignum">${st.max}</span></div>
-    <div class="stat"><span class="small muted">滿分</span><span class="bignum" style="color:var(--muted)">${max}</span></div></div>`;
+  const kx = KEYX[q.id] || {}, ki = keyItems(q);
+  let h = DISP.dist ? histHTML(q) : '';
   (q.items || []).forEach((it, i) => {
-    h += `<div class="qz-q"><div class="row small" style="gap:8px"><b>第 ${i + 1} 題</b><span class="pill">${TYPE_LABEL[it.type]}</span><span class="muted">${it.points} 分</span></div>
-      <div style="white-space:pre-wrap;margin:4px 0">${esc(it.title)}</div>`;
-    if (it.type !== 'text') {
-      const counts = it.options.map((_, j) => ANS.filter(a => (((a.items || [])[i] || {}).choice || []).includes(j)).length);
-      h += barsHTML(it.options, counts, ANS.length, ki[i], true);
-    } else {
-      h += '<div class="answers">' + ANS.map(a => {
-        const t = ((a.items || [])[i] || {}).text || '', m = (kx.manual || {})[a.uid + '_' + i];
-        return `<div class="ans"><div class="txt">${t ? esc(t) : '<span class="muted">（未作答）</span>'}</div><div class="who">${esc(a.name)} · ${esc(a.studentId)}</div>
-          <div class="row small noprez" style="margin-top:6px;gap:6px">得分 <input class="manual" type="number" min="0" max="${it.points}" data-uid="${a.uid}" data-i="${i}" value="${m ?? ''}"> / ${it.points}</div></div>`;
-      }).join('') + '</div>';
-      if (!ANS.length) h += '<p class="muted small">等待學生作答…</p>';
-    }
+    const pts = Number(it.points) || 0;
+    let avg = 0;
+    if (ANS.length) avg = ANS.reduce((t, a) => { const x = (a.items || [])[i] || {}; return t + (it.type === 'text' ? Number((kx.manual || {})[a.uid + '_' + i] || 0) : ((ki[i] || []).length && sameSet(x.choice, ki[i]) ? pts : 0)); }, 0) / ANS.length;
+    h += `<div class="vote-card"><div class="vc-head"><b>${i + 1}　${TYPE_LABEL[it.type]}</b><div class="spacer"></div><span>平均：${avg.toFixed(2)}　配分：${pts}</span></div><div class="vc-title">${esc(it.title)}</div>`;
+    if (it.type !== 'text') h += voteBlock(it.options, ANS.map(a => ({ name: a.name, choice: (((a.items || [])[i]) || {}).choice || [] })), ki[i]);
+    else h += textBlock(ANS.map(a => { const m = (kx.manual || {})[a.uid + '_' + i]; return { name: a.name, sid: a.studentId, text: ((a.items || [])[i] || {}).text || '（未作答）',
+      extra: `<div class="row small noprez" style="margin-top:6px;gap:6px">得分 <input class="manual" type="number" min="0" max="${pts}" data-uid="${a.uid}" data-i="${i}" value="${m ?? ''}"> / ${pts}</div>` }; }));
     h += '</div>';
   });
-  h += `<details class="noprez" open style="margin-top:16px"><summary class="small muted">成績表</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>選擇題（自動）</th><th>問答題（老師）</th><th>總分</th><th>時間</th></tr>` +
+  h += `<details class="noprez" ${DISP.names ? 'open' : ''} style="margin-top:16px"><summary class="small muted">成績表</summary><table style="margin-top:6px"><tr><th>學號</th><th>姓名</th><th>選擇題（自動）</th><th>問答題（老師）</th><th>總分</th><th>時間</th></tr>` +
     [...ANS].sort((a, b) => a.studentId.localeCompare(b.studentId)).map(a => { const s = quizScore(q, a); return `<tr><td>${esc(a.studentId)}</td><td>${esc(a.name)}</td><td>${s.auto}</td><td>${s.manual}</td><td><b>${s.total}</b> / ${s.max}</td><td class="muted">${fmtTime(a.at)}</td></tr>`; }).join('') + '</table></details>';
   return h;
 }
 function surveyResultsHTML(q) {
-  const counts = itemCounts(q, ANS);
-  let h = `<p class="small muted" style="margin-top:8px">${q.anon ? '匿名問卷：不顯示學生姓名。' : ''}共 ${ANS.length} 人填答</p>`;
+  let h = `<p class="small muted" style="margin-top:8px">${q.anon ? '匿名問卷：不顯示學生姓名。' : ''}</p>`;
+  const saveNames = DISP.names; if (q.anon) DISP.names = false;
   (q.items || []).forEach((it, i) => {
-    h += `<div class="qz-q"><div class="row small" style="gap:8px"><b>第 ${i + 1} 題</b><span class="pill">${TYPE_LABEL[it.type]}</span></div><div style="white-space:pre-wrap;margin:4px 0">${esc(it.title)}</div>`;
-    if (it.type !== 'text') h += barsHTML(it.options, counts[i].c, ANS.length, [], false);
-    else h += '<div class="answers">' + ANS.map(a => { const t = ((a.items || [])[i] || {}).text || ''; return t ? `<div class="ans"><div class="txt">${esc(t)}</div><div class="who">${q.anon ? '匿名' : `${esc(a.name)} · ${esc(a.studentId)}`}</div></div>` : ''; }).join('') + '</div>';
+    h += `<div class="vote-card"><div class="vc-head"><b>${i + 1}　${TYPE_LABEL[it.type]}</b></div><div class="vc-title">${esc(it.title)}</div>`;
+    if (it.type !== 'text') h += voteBlock(it.options, ANS.map(a => ({ name: a.name, choice: (((a.items || [])[i]) || {}).choice || [] })), []);
+    else h += textBlock(ANS.map(a => ({ name: a.name, sid: a.studentId, text: ((a.items || [])[i] || {}).text || '' })).filter(x => x.text));
     h += '</div>';
   });
+  DISP.names = saveNames;
   return h;
 }
+// ---------- 排程 ----------
+const tsMs = v => { const d = toDate(v); return d ? d.getTime() : null; };
+function effStatus(q) {
+  if (q.status !== 'live') return q.status || 'draft';
+  const now = Date.now(), st = tsMs(q.startAt), en = tsMs(q.endAt);
+  if (st && now < st) return 'sched';
+  if (en && now > en) return 'closed';
+  return 'live';
+}
+function statusPill(q) {
+  const es = effStatus(q);
+  if (es === 'sched') return `<span class="pill sched">⏰ 排程 ${ymdhm(q.startAt).slice(5)} 開始</span>`;
+  if (es === 'live') return `<span class="pill live">● 作答中</span>${q.endAt ? `<span class="small muted"> 至 ${ymdhm(q.endAt).slice(5)}</span>` : ''}`;
+  if (es === 'closed') return '<span class="pill closed">已結束</span>';
+  return '';
+}
+function openSched(q) {
+  const m = $('#schedModal'); m.classList.remove('hidden');
+  $('#schedQ').textContent = q.title.slice(0, 40);
+  const st = toDate(q.startAt), en = toDate(q.endAt), now = new Date();
+  $('#schedStart').value = toLocalInput(st || now);
+  $('#schedEnd').value = toLocalInput(en || new Date((st || now).getTime() + 60 * 60e3));
+  $('#schedClear').classList.toggle('hidden', !(q.startAt || q.endAt));
+  $('#schedCancel').onclick = () => m.classList.add('hidden');
+  $('#schedClear').onclick = async () => { await updateDoc(dref('questions', q.id), { status: 'draft', startAt: null, endAt: null }).catch(fail); m.classList.add('hidden'); toast('已取消排程'); };
+  $('#schedGo').onclick = async () => {
+    const a = new Date($('#schedStart').value), b = new Date($('#schedEnd').value);
+    if (isNaN(a) || isNaN(b)) return toast('請選擇開始和關閉時間');
+    if (b <= a) return toast('關閉時間要晚於開始時間');
+    if (b <= new Date()) return toast('關閉時間已經過了');
+    try {
+      await updateDoc(dref('questions', q.id), { status: 'live', startAt: fb.Timestamp.fromDate(a), endAt: fb.Timestamp.fromDate(b), openedAt: fb.Timestamp.fromDate(a), showResult: false, correct: [], itemsCorrect: null, stats: null });
+      m.classList.add('hidden'); toast(`已排程：${toLocalInput(a).replace('T', ' ')} ～ ${toLocalInput(b).replace('T', ' ')}`);
+    } catch (e) { fail(e); }
+  };
+}
+// when a scheduled question's close time has passed, mark it closed (keeps lists tidy)
+const autoClosed = new Set();
+setInterval(() => {
+  if (!C) return;
+  Q.filter(q => q.status === 'live' && q.endAt && Date.now() > tsMs(q.endAt) && !autoClosed.has(q.id)).forEach(q => { autoClosed.add(q.id); updateDoc(dref('questions', q.id), { status: 'closed', closedAt: q.endAt }).catch(e => console.error(e)); });
+  if (tab === 'q') { renderQList(); if (selQ) renderDetail(); }
+}, 20000);
 function peerResultsHTML(q) {
   const groups = peerStats(q, ANS), K = (q.criteria || []).length;
   let h = `<table class="rank-table" style="margin-top:14px"><tr><th>組別</th>${q.criteria.map((c, k) => `<th>${esc(c)}<div class="small muted" style="font-weight:400">1–${critMax(q, k)}</div></th>`).join('')}<th>平均總分</th><th>評分人數</th><th>名次</th></tr>` +
@@ -518,11 +678,11 @@ async function qAction(q, act) {
   }
   if (act === 'start') {
     const b = writeBatch(db);
-    b.update(qref, { status: 'live', showResult: false, correct: [], itemsCorrect: null, stats: null, openedAt: serverTimestamp() });
+    b.update(qref, { status: 'live', showResult: false, correct: [], itemsCorrect: null, stats: null, openedAt: serverTimestamp(), startAt: null, endAt: null });
     b.update(doc(db, 'courses', C.id), { currentQ: q.id });
     return b.commit();
   }
-  if (act === 'stop') return updateDoc(qref, { status: 'closed', closedAt: serverTimestamp() });
+  if (act === 'stop') return updateDoc(qref, { status: 'closed', closedAt: serverTimestamp(), startAt: null, endAt: null });
   if (act === 'reveal') {
     const b = writeBatch(db);
     b.update(qref, { showResult: true, correct: KEYS[q.id] || [], itemsCorrect: q.type === 'quiz' ? ((KEYX[q.id] || {}).items || []) : null, stats: statsFor(q, ANS) });
@@ -540,7 +700,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.b
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) document.body.classList.remove('present'); });
 
 // ---------- question editor ----------
-$('#newQBtn').onclick = () => $('#chooser').classList.remove('hidden');
+$('#newQBtn').onclick = () => { closeMenus(); $('#chooser').classList.remove('hidden'); };
 $('#chClose').onclick = () => $('#chooser').classList.add('hidden');
 $$('#chooser [data-new]').forEach(b => b.onclick = () => { $('#chooser').classList.add('hidden'); openEditor(null, b.dataset.new); });
 function openEditor(q, preset) {
@@ -701,7 +861,7 @@ $('#qmSave').onclick = async () => {
 };
 
 // ---------- 題庫 tools: select / move / copy between courses ----------
-$('#selToggle').onclick = e => { e.preventDefault(); closeMenus(); selMode = true; selSet = new Set(); renderQList(); toast('點題目或勾選方塊來選取'); };
+$('#selToggle').onclick = e => { e.preventDefault(); closeMenus(); selMode = true; selSet = new Set(); renderQList(); toast('勾選要移動的題目，再按「移至資料夾…」'); };
 $('#bulkMove').onclick = async () => {
   if (!selSet.size) return toast('請先勾選題目');
   const f = await pickFolder(`把 ${selSet.size} 題移到…`, curFolder || '');
@@ -783,7 +943,19 @@ $('#xfGo').onclick = async () => {
 
 // ---------- 點名 roll call: 快速簽到 / GPS簽到 / 教師手動點名 ----------
 const STATUS = ['出席', '遲到', '請假', '缺席'];
-const newRcCode = () => String(Math.floor(1000 + Math.random() * 9000));
+// 簽到碼: crypto-random 4 digits; skips easy-to-guess ones (0004, 1111, 1234, 4321, 2020…) and the previous code
+let lastRcCode = '';
+function newRcCode() {
+  const weak = c => /^(\d)\1\1\1$/.test(c) || '0123456789'.includes(c) || '9876543210'.includes(c) || /^00/.test(c) || /^(\d\d)\1$/.test(c) || /^(19|20)\d\d$/.test(c);
+  let c;
+  do { const a = new Uint32Array(1); crypto.getRandomValues(a); c = String(a[0] % 10000).padStart(4, '0'); } while (weak(c) || c === lastRcCode);
+  return (lastRcCode = c);
+}
+// optional: change the code every 30 s while the roll call is open (a code sent to friends off campus expires fast)
+setInterval(() => {
+  if (!C || !$('#rcRotate') || !$('#rcRotate').checked) return;
+  RC.filter(r => r.status === 'open' && r.mode !== 'gps' && r.mode !== 'manual').forEach(r => updateDoc(dref('rollkeys', r.id), { code: newRcCode() }).catch(e => console.error(e)));
+}, 30000);
 function weekdayLabel(d) { return d.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); }
 async function startRc(extra) {
   if (RC.some(r => r.status === 'open') && !confirm('還有一個點名沒有結束，要再開一個新的嗎？')) return;
@@ -1389,11 +1561,11 @@ function renderStudents() {
   let list = studentList().filter(s => !q || (s.studentId + s.name).toLowerCase().includes(q));
   if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
   if (sort === 'join') list.sort((a, b) => (toDate(a.joinedAt) || Infinity) - (toDate(b.joinedAt) || Infinity));
-  const rows = list.map((s, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(s.studentId)}</td><td><span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span> <span class="small muted">${esc(grpOf(s.studentId))}</span>${s.email ? `<div class="small muted">${esc(s.email)}</div>` : ''}</td>
+  const rows = list.map((s, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(s.studentId)}</td><td><span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span> <span class="small muted">${esc(grpOf(s.studentId))}</span></td><td class="small">${esc(s.email || '')}</td>
     <td>${s.pending ? '<span class="chip">尚未加入</span>' : '<span class="chip done">已加入</span>'}</td><td>${counts ? `${counts[s.studentId] || 0} / ${total}` : '—'}</td><td class="muted">${s.pending ? '' : fmtTime(s.lastSeen)}</td>
     <td><button class="ghost small danger" data-drop="${esc(s.studentId)}">退選</button></td></tr>`).join('');
   const dropped = (C.dropped || []);
-  $('#sTable').innerHTML = `<table><tr><th>#</th><th>學號</th><th>姓名</th><th>狀態</th><th>作答題數</th><th>最後上線</th><th></th></tr>${rows || '<tr><td colspan="7" class="muted">還沒有學生</td></tr>'}</table>
+  $('#sTable').innerHTML = `<table><tr><th>#</th><th>學號</th><th>姓名</th><th>Email</th><th>狀態</th><th>作答題數</th><th>最後上線</th><th></th></tr>${rows || '<tr><td colspan="8" class="muted">還沒有學生</td></tr>'}</table>
     ${dropped.length ? `<p class="small muted" style="margin-top:10px">已退選：${dropped.map(sid => `${esc(sid)} <a href="#" data-undrop="${esc(sid)}">復原</a>`).join('、')}</p>` : ''}`;
   $$('#sTable [data-stu]').forEach(el => el.onclick = () => openStudent(el.dataset.stu));
   $$('#sTable [data-drop]').forEach(b => b.onclick = () => dropStudent(b.dataset.drop));

@@ -6,7 +6,7 @@
 <title>YUVIO 教師端</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="tch">
 <div class="top">
   <div class="logo">YU<span>VIO</span></div>
   <div id="crumb" class="muted"></div>
@@ -36,14 +36,10 @@
 
 <!-- Course -->
 <div id="vCourse" class="wrap hidden">
-  <div class="row wrap noprez">
-    <button class="ghost" id="backBtn">← 課程列表</button>
-    <h2 id="cName"></h2>
-    <span class="pill brand" id="cSem"></span>
-    <div class="spacer"></div>
-    <span class="small muted">課程代碼</span><span class="joincode" id="cCode" style="font-size:20px"></span>
-    <span class="small muted" style="margin-left:10px"><b id="joinedN">0</b> 位學生已加入</span>
-  </div>
+  <div class="cbanner noprez">
+    <div class="cb-top"><button class="ghost" id="backBtn">← 課程列表</button><span class="muted">｜</span>
+      <span class="small">課程代碼 <b class="cb-code" id="cCode"></b></span><span class="small"><b id="joinedN">0</b> 位學生已加入</span></div>
+    <div class="cb-name"><span id="cName"></span> <span class="pill brand" id="cSem"></span></div>
   <div class="tabs">
     <button data-tab="a" class="on">公告／作業</button>
     <button data-tab="q">課程題庫</button>
@@ -53,18 +49,28 @@
     <button data-tab="t">統計資料下載</button>
     <button data-tab="x">課程設定</button>
   </div>
+  </div>
+  <div id="liveDock" class="live-dock hidden noprez"></div>
 
   <!-- Questions tab (Zuvio-style bank) -->
   <div id="tab-q" class="hidden">
     <div id="qBank">
+      <div id="fCrumb" class="page-title"></div>
       <div class="bank-bar noprez">
-        <button id="newQBtn">＋ 新增題目 <span class="caret">▾</span></button>
+        <div class="dd">
+          <button id="newMenuBtn">＋ 新增題目 <span class="caret">▾</span></button>
+          <div class="dd-menu hidden" id="newMenu">
+            <button id="newQBtn">出題</button>
+            <button id="quickBtn">快問快答</button>
+            <button id="importBtn">從...匯入題目</button>
+          </div>
+        </div>
         <button id="newFolderBtn">📁 新增資料夾</button>
         <div class="dd">
           <button id="moveMenuBtn">搬移題目 <span class="caret">▾</span></button>
           <div class="dd-menu hidden" id="moveMenu">
-            <button id="selToggle">☑ 選取題目（移動／匯出／刪除）</button>
-            <button id="importBtn">⇩ 從其他課程匯入題目</button>
+            <button id="selToggle">移至...</button>
+            <button id="selExport">匯出至...</button>
           </div>
         </div>
         <input id="qSearch" placeholder="🔍 搜尋題目…" style="max-width:220px">
@@ -80,29 +86,26 @@
         <button class="small danger" id="bulkDel">刪除</button>
         <button class="small ghost" id="selCancel">✕ 取消</button>
       </div>
-      <div id="crumb" class="crumb hidden"></div>
       <div id="qList"></div>
     </div>
     <div id="qMain" class="hidden">
-      <button class="ghost noprez" id="backBank" style="margin-bottom:8px">← 返回課程題庫</button>
+      <div class="page-title noprez"><a href="#" id="backBank">← 返回上一頁</a><div class="spacer"></div><b>檢討頁面</b><div class="spacer"></div><button id="gradeBtn" class="hidden">✎ 批改分數</button></div>
       <div class="card hidden" id="qDetail">
-        <div class="row wrap noprez" style="margin-bottom:10px" id="qControls"></div>
-        <div class="row" style="align-items:flex-start;gap:24px">
-          <div style="flex:1;min-width:0">
-            <div class="row" style="gap:8px;margin-bottom:6px"><span id="qStatus"></span><span class="pill" id="qType"></span><span class="small muted" id="qFolder"></span></div>
-            <h2 id="qtitle" style="white-space:pre-wrap"></h2>
+        <div class="qd-top">
+          <div class="qd-info">
+            <div class="row wrap" style="gap:8px"><b id="qType" class="qd-type"></b><span id="qStatus"></span><span class="small muted" id="qFolder"></span></div>
+            <h2 id="qtitle" style="white-space:pre-wrap;margin-top:8px"></h2>
             <img id="qImg" class="qimg hidden" style="max-height:260px">
           </div>
-          <div class="row" style="gap:22px">
-            <div class="stat"><span class="small muted">已作答</span><span class="bignum" id="nAns">0</span></div>
-            <div class="stat"><span class="small muted">已加入</span><span class="bignum" id="nJoined" style="color:var(--muted)">0</span></div>
-          </div>
+          <div class="qd-side noprez" id="qSideBtns"></div>
         </div>
+        <div class="qd-bar noprez" id="qBar"></div>
+        <div class="qd-count"><span>全班人數：<b id="nJoined">0</b> 人　作答：<b id="nAns">0</b> 人</span><span class="spacer"></span><span class="lg"><i class="dot-a"></i> 已作答　<i class="dot-n"></i> 未作答</span></div>
+        <div id="qRoster" class="qd-roster"></div>
         <div class="prez-only" style="margin:12px 0">
           <div class="qrbox"><img id="qrImg1" alt="QR"><div><div class="small muted">掃描加入或輸入代碼</div><div class="joincode" id="code1"></div><div class="small muted" id="url1"></div></div></div>
         </div>
         <div id="results"></div>
-        <details class="noprez" style="margin-top:16px" id="unansBox"><summary class="muted small">未作答學生 <b id="nUn">0</b></summary><div id="unans" class="small" style="margin-top:6px"></div></details>
       </div>
     </div>
   </div>
@@ -116,13 +119,13 @@
           <h3>點名簽到</h3>
           <p class="muted small" style="margin:4px 0 8px">選擇一種方式進行：</p>
           <div class="rc-modes">
-            <button class="primary" id="rcStart">⚡ 快速簽到<span>4 位數簽到碼</span></button>
+            <button id="rcStart">⚡ 快速簽到<span>4 位數簽到碼</span></button>
             <button id="rcGps">📍 GPS簽到<span>學生需在範圍內</span></button>
             <button id="rcManual">✍️ 教師手動點名<span>不用手機，老師勾選</span></button>
             <button id="rcDl">⬇ 下載數據<span>出缺席 CSV</span></button>
           </div>
           <div class="row small wrap" style="gap:6px;margin-top:10px">超過 <input id="rcLate" type="number" min="0" max="180" value="10" style="width:60px"> 分鐘算「遲到」
-            <span style="margin-left:6px">GPS 範圍</span><select id="rcRadius" style="width:auto"><option>50</option><option selected>100</option><option>200</option><option>500</option></select> 公尺</div>
+            <label class="inline small" style="margin:0 6px;display:inline-flex;gap:4px;align-items:center;color:inherit"><input type="checkbox" id="rcRotate" checked style="width:auto"> 簽到碼每 30 秒自動更換（防校外代簽）</label><span style="margin-left:6px">GPS 範圍</span><select id="rcRadius" style="width:auto"><option>50</option><option selected>100</option><option>200</option><option>500</option></select> 公尺</div>
         </div>
         <div class="row" style="margin:4px 2px 6px"><b class="small muted" id="rcCount">出席紀錄表</b><div class="spacer"></div><button class="small" id="rcSummaryBtn">出席統計</button></div>
         <div id="rcList" class="qlist"></div>
@@ -391,6 +394,14 @@
   <div class="row"><h3 id="fmTitle">移至資料夾</h3><div class="spacer"></div><button class="ghost" id="fmClose">✕</button></div>
   <div id="fmList" class="fm-list"></div>
   <div class="row" style="margin-top:10px"><input id="fmNew" placeholder="或輸入新資料夾名稱"><button class="primary" id="fmGo">建立並移入</button></div>
+</div></div>
+<div class="modal hidden" id="schedModal"><div class="card" style="max-width:440px">
+  <h3 style="text-align:center">排程</h3>
+  <p class="small muted" style="text-align:center;margin:4px 0 10px" id="schedQ"></p>
+  <label>開始時間</label><input type="datetime-local" id="schedStart">
+  <label>關閉時間</label><input type="datetime-local" id="schedEnd">
+  <p class="small muted" style="margin-top:8px">時間到會自動開放／關閉作答，老師不用開著網頁。</p>
+  <div class="row" style="margin-top:14px;gap:8px"><button id="schedClear" class="ghost danger hidden">取消排程</button><div class="spacer"></div><button id="schedCancel">取消</button><button class="primary" id="schedGo" style="padding:9px 30px">開始</button></div>
 </div></div>
 </body>
 </html>

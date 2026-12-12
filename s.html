@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<meta name="theme-color" content="#0f7b6c">
+<meta name="theme-color" content="#2b87d1">
 <title>YUVIO 學生</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="stu">
 <div class="top">
   <button class="ghost hidden" id="backBtn" style="padding:4px 8px">←</button>
   <div class="logo" id="logo">YU<span>VIO</span></div>
@@ -65,11 +65,11 @@
     <div id="pane"></div>
   </div>
   <nav class="bnav hidden" id="bnav">
+    <button data-p="ann"><span class="ic">📋</span>課堂資訊 <span class="pill live hidden" id="unreadN"></span></button>
     <button data-p="list"><span class="ic">?</span>題目列表 <span class="pill live hidden" id="todoN"></span></button>
     <button data-p="rc"><span class="ic">✋</span>點名簽到 <span class="pill live hidden" id="rcN"></span></button>
     <button data-p="hist"><span class="ic">◷</span>歷史紀錄</button>
     <button data-p="disc"><span class="ic">💬</span>回饋討論</button>
-    <button data-p="ann"><span class="ic">📋</span>課堂資訊 <span class="pill live hidden" id="unreadN"></span></button>
   </nav>
 </div>
 

@@ -21,6 +21,12 @@ service cloud.firestore {
     function isOwner(cid) { return isTeacher() && courseDoc(cid).data.owner == request.auth.uid; }
     function studentPath(cid) { return /databases/$(database)/documents/courses/$(cid)/students/$(request.auth.uid); }
     function isMember(cid) { return signedIn() && exists(studentPath(cid)); }
+    // a question takes answers while live, inside its 排程 window if it has one
+    function qOpen(q) {
+      return q.status == 'live'
+        && (q.get('startAt', null) == null || request.time >= q.startAt)
+        && (q.get('endAt', null) == null || request.time <= q.endAt);
+    }
     function validAnswer(cid, aid) {
       return isMember(cid)
         && aid == request.resource.data.questionId + '_' + request.auth.uid
@@ -29,7 +35,7 @@ service cloud.firestore {
         && request.resource.data.studentId == get(studentPath(cid)).data.studentId
         && (request.resource.data.image == null || (request.resource.data.image is string && request.resource.data.image.size() < 900000))
         && (request.resource.data.text is string && request.resource.data.text.size() <= 5000)
-        && get(/databases/$(database)/documents/courses/$(cid)/questions/$(request.resource.data.questionId)).data.status == 'live';
+        && qOpen(get(/databases/$(database)/documents/courses/$(cid)/questions/$(request.resource.data.questionId)).data);
     }
     function hwDoc(cid, hid) { return get(/databases/$(database)/documents/courses/$(cid)/assignments/$(hid)).data; }
     // 作業: open if not closed, and before the due time unless late submissions are allowed
@@ -73,13 +79,13 @@ service cloud.firestore {
       match /keys/{qid} {
         allow read, write: if isOwner(cid);
       }
+      // students/{uid}: the 學號 must be claimed by this Google account (sids below)
       match /students/{uid} {
         allow get: if isOwner(cid) || (signedIn() && request.auth.uid == uid);
         allow list: if isOwner(cid);
         allow create, update: if signedIn() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['studentId', 'name', 'email', 'joinedAt', 'lastSeen'])
           && request.resource.data.get('email', '') == request.auth.token.email
-          // the 學號 must be claimed by this Google account (one account per 學號)
           && getAfter(/databases/$(database)/documents/courses/$(cid)/sids/$(request.resource.data.studentId)).data.uid == request.auth.uid
           && request.resource.data.studentId is string
           && request.resource.data.studentId.size() > 0 && request.resource.data.studentId.size() <= 30
