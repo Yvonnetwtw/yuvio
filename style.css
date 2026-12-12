@@ -600,3 +600,14 @@ body.stu .wall-board{margin:0 -16px;border-radius:0}
 .wcol-roster{background:#fff;border-radius:8px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px}
 .wcol-roster>div{flex-basis:100%;margin-bottom:2px}
 .wcol-roster span{color:#555}.wcol-roster span.did{color:var(--brand);font-weight:600}
+
+/* login cards: teacher & student identical */
+.login-wrap{max-width:420px;margin:60px auto 0;padding:0 14px}
+.login-wrap.hidden{display:none}
+.login-card{padding:26px 24px;text-align:left}
+body .login-card h2{font-size:28px;margin:0 0 12px;color:#333}
+body .login-card>p{font-size:17px;line-height:1.7;color:#555;margin:0 0 6px}
+body .login-card .g-btn{font-size:19px;padding:14px;margin-top:16px;border-radius:4px}
+body .login-card .g-ic{width:26px;height:26px;font-size:16px}
+body .login-card p.login-switch{font-size:17px;text-align:center;margin-top:16px;border-top:1px solid var(--line);padding-top:14px;color:#555}
+body.stu .login-wrap{margin-top:40px}

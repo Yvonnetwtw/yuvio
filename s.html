@@ -18,14 +18,16 @@
 
 <div class="stu">
   <!-- Profile (first time / edit) -->
-  <div id="vLogin" class="card hidden" style="text-align:center">
-    <div style="font-size:44px;margin:6px 0">🎓</div>
-    <h2>歡迎使用 YUVIO</h2>
-    <p class="muted small">請用 Google 帳號登入（學校或個人 Gmail 皆可）。<br>之後換手機、登出再登入，課程都會保留。</p>
+  <div id="vLogin" class="login-wrap hidden">
+  <div class="card login-card">
+    <h2>學生登入</h2>
+    <p>請用 Google 帳號登入（學校或個人 Gmail 皆可）。之後換手機、登出再登入，課程都會保留。</p>
     <div id="lInApp" class="hidden inapp-box">⚠️ 你正在 App 內建的瀏覽器（LINE／FB／IG）裡，Google 不允許在這裡登入。<br>請點右上角 <b>⋯</b> →「<b>用瀏覽器開啟</b>」（Chrome 或 Safari），或複製網址貼到瀏覽器。
       <button class="ghost small" id="lCopy" style="margin-top:8px">複製網址</button></div>
     <button class="primary g-btn" id="gLogin"><span class="g-ic">G</span> 使用 Google 帳號登入</button>
     <p class="small" style="color:var(--warn)" id="lErr"></p>
+    <p class="login-switch">我是老師 → <a href="./">教師入口</a></p>
+  </div>
   </div>
 
   <div id="vProfile" class="card hidden">
