@@ -37,8 +37,8 @@
 <!-- Course -->
 <div id="vCourse" class="wrap hidden">
   <div class="cbanner noprez">
-    <div class="cb-top"><button class="ghost" id="backBtn">← 課程列表</button><span class="muted">｜</span>
-      <span class="small">課程代碼 <b class="cb-code" id="cCode"></b></span><span class="small"><b id="joinedN">0</b> 位學生已加入</span></div>
+    <div class="cb-top"><button class="ghost" id="backBtn">← 課程列表</button>
+      <span class="hidden">課程代碼 <b class="cb-code" id="cCode"></b><b id="joinedN">0</b></span></div>
     <div class="cb-name"><span id="cName"></span> <span class="pill brand" id="cSem"></span></div>
   <div class="tabs">
     <button data-tab="a" class="on">公告／作業</button>
@@ -181,9 +181,9 @@
           <label class="inline"><input type="checkbox" id="hwLate"> 截止後仍可繳交（標示「遲交」）</label>
           <div class="row" style="margin-top:10px"><button class="ghost hidden" id="hwCancelEdit">取消編輯</button><div class="spacer"></div><button class="primary" id="hwSave">發布作業</button></div>
         </div>
-        <div id="hwList" class="qlist"></div>
+        <div id="hwList" class="qlist hidden"></div>
       </div>
-      <div id="hwMain"><div class="card muted">左側新增作業，或點選一份作業查看繳交狀況與評分。</div></div>
+      <div id="hwMain"></div>
     </div>
   </div>
 
@@ -265,6 +265,7 @@
         <select id="pkScope" style="width:auto"><option value="all">全部學生</option><option value="present">最近一次點名有到的</option></select></label>
       <label style="display:flex;gap:6px;align-items:center;margin:0">一次抽 <input id="pkN" type="number" min="1" max="10" value="1" style="width:60px"> 人</label>
       <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="pkNoRepeat" style="width:auto" checked> 不重複抽</label>
+      <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="pkSound" style="width:auto" checked> 🔊 音效</label>
     </div>
     <div id="pkStage" class="pick-stage">準備好了嗎？</div>
     <div class="row" style="justify-content:center;gap:10px;margin-top:14px">
@@ -355,7 +356,7 @@
     <div id="prBox" class="hidden">
       <div class="row">
         <div style="flex:2"><label>組別（一行一組）</label><textarea id="prGroups" rows="5" placeholder="第1組&#10;第2組"></textarea></div>
-        <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="2" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div><button class="small" id="prRoster" style="margin-top:8px;width:100%">使用分組名單</button><label class="inline small"><input type="checkbox" id="prUseRoster"> 學生自動依分組名單</label></div>
+        <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="1" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div><button class="small" id="prRoster" style="margin-top:8px;width:100%">使用分組名單</button><label class="inline small"><input type="checkbox" id="prUseRoster"> 學生自動依分組名單</label></div>
       </div>
       <div class="row">
         <label style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="prComment" style="width:auto" checked> 開放評論（學生可以寫評語）</label>
@@ -363,7 +364,7 @@
       <label>互評項目</label>
       <div id="prCritRows"></div>
       <button class="small" id="prAddCrit">＋ 新增互評項目</button>
-      <p class="small muted">學生先選自己的組別（不能評自己組），再為其他組評分。公布結果後，各組只看得到自己組的平均分數與匿名評語。</p>
+      <p class="small muted">學生先選自己的組別（不能評自己組），再為其他組評分。可以只放一組（例如正在報告的組），這組的成員就不能評分。公布結果後，各組只看得到自己組的平均分數與匿名評語。</p>
     </div>
     <!-- 交卷規則／答題設定 -->
     <div id="setBox" class="hidden setbox">

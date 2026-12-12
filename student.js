@@ -574,9 +574,12 @@ function renderPeer(q, live, mine) {
   let h = headCard(q, live || locked);
   if (q.showResult && q.stats && q.stats.groups) h += peerResultCard(q, mine);
   if (live && draft.group == null) {
-    h += `<h3 style="margin:10px 0 6px">你是哪一組？</h3><p class="small muted">你不能評自己的組。</p>` +
-      G.map((g, i) => `<button class="choice" data-grp="${i}">${esc(g)}</button>`).join('') +
-      `<button class="choice" data-grp="-1" style="color:var(--muted)">我沒有分組</button></div>`;
+    h += G.length === 1
+      ? `<h3 style="margin:10px 0 6px">你是「${esc(G[0])}」的成員嗎？</h3><p class="small muted">自己的組不能評分。</p>
+         <button class="choice" data-grp="0">是，我是${esc(G[0])}的成員</button><button class="choice" data-grp="-1">不是，我要幫${esc(G[0])}評分</button></div>`
+      : `<h3 style="margin:10px 0 6px">你是哪一組？</h3><p class="small muted">你不能評自己的組。</p>` +
+        G.map((g, i) => `<button class="choice" data-grp="${i}">${esc(g)}</button>`).join('') +
+        `<button class="choice" data-grp="-1" style="color:var(--muted)">我沒有分組</button></div>`;
     $('#pane').innerHTML = h;
     $$('#pane [data-grp]').forEach(b => b.onclick = () => { draft.group = Number(b.dataset.grp); renderPeer(q, live, mine); });
     return;
@@ -588,9 +591,14 @@ function renderPeer(q, live, mine) {
   const sentDone = gi => !!(mine && (mine.items || []).some(x => x.g === gi));
   if (draft.pg == null || !targets.includes(draft.pg)) draft.pg = targets.find(i => !sentDone(i)) ?? targets[0];
   const gi = draft.pg, pos = targets.indexOf(gi);
-  h += `<div class="peer-steps">${targets.map(i => `<button data-pg="${i}" class="${i === gi ? 'on' : ''}">${esc(G[i])}${sentDone(i) ? ' ✓' : isDone(i) ? ' •' : ''}</button>`).join('')}</div>`;
+  if (targets.length > 1) h += `<div class="peer-steps">${targets.map(i => `<button data-pg="${i}" class="${i === gi ? 'on' : ''}">${esc(G[i])}${sentDone(i) ? ' ✓' : isDone(i) ? ' •' : ''}</button>`).join('')}</div>`;
   h += `<p class="small muted">一次評一組：每個項目點一個分數${q.comment ? '，可以寫評語（匿名給該組）' : ''}。${q.lock ? ' ⚠️ 交卷一次就不能改，最後一組按「交卷」一次送出。' : ' 每組按「送出這組」就會存好。'}</p>`;
-  if (gi == null) { h += '<p class="muted">沒有可以評分的組別。</p></div>'; $('#pane').innerHTML = h; return; }
+  if (gi == null) {
+    h += `<div class="empty" style="padding:30px 10px"><div class="empty-ic">🙅</div><h3>這是你自己的組，不能評分</h3><p class="small muted">等其他組報告時再評分。</p></div></div>`;
+    $('#pane').innerHTML = h;
+    const cg2 = $('#chgGrp'); if (cg2) cg2.onclick = e => { e.preventDefault(); draft.group = null; draft.pg = null; renderPeer(q, live, mine); };
+    return;
+  }
   const r = draft.r[gi] || { s: Array(K).fill(0), c: '' };
   h += `<div class="qz-q peer-one"><div class="row"><b style="font-size:20px">${esc(G[gi])}</b><div class="spacer"></div><span class="small muted">第 ${pos + 1} / ${targets.length} 組</span>${sentDone(gi) ? ' <span class="ok-tag small">✓ 已送出</span>' : ''}</div>` +
     q.criteria.map((c, k) => { const sc = (q.scales || [])[k] || {}; return `<div class="crit-row"><span>${esc(c)} <span class="muted small">(1–${cmax(k)})</span></span><div class="score-btns">${Array.from({ length: cmax(k) }, (_, v) => `<button data-g="${gi}" data-k="${k}" data-v="${v + 1}" class="${r.s[k] === v + 1 ? 'on' : ''}" ${live ? '' : 'disabled'}>${v + 1}</button>`).join('')}</div>${sc.lo || sc.hi ? `<div class="scale-lab" style="max-width:${cmax(k) * 43}px"><span>${esc(sc.lo || '')}</span><span>${esc(sc.hi || '')}</span></div>` : ''}</div>`; }).join('') +

@@ -1,4 +1,4 @@
-import { fb, auth, db, configured, $, $$, esc, toast, fmtTime, isoTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
+import { fb, auth, db, configured, $, $$, esc, toast, sound, fmtTime, isoTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
 const { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, writeBatch } = fb;
 
 let user = null;
@@ -266,6 +266,7 @@ function setBankTitle(folder) {
 }
 let dockOpen = false;
 function bigPick(name) {
+  sound.fanfare();
   const o = document.createElement('div'); o.className = 'qr-big';
   o.innerHTML = `<div class="small muted">🎲 抽到</div><div style="font-size:80px;font-weight:800;color:var(--brand)">${esc(name)}</div><div class="small muted">點一下關閉</div>`;
   o.onclick = () => o.remove(); document.body.appendChild(o);
@@ -790,7 +791,7 @@ $('#prRoster').onclick = () => {
   const g = groupsOf(); if (!g.length) return toast('這門課還沒有分組名單（學生 → 分組名單）');
   $('#prGroups').value = g.map(x => x.name).join('\n'); $('#prUseRoster').checked = true; toast('已帶入分組名單');
 };
-$('#prGen').onclick = () => { const n = Math.min(30, Math.max(2, Number($('#prN').value) || 6)); $('#prGroups').value = Array.from({ length: n }, (_, i) => `第${i + 1}組`).join('\n'); };
+$('#prGen').onclick = () => { const n = Math.min(30, Math.max(1, Number($("#prN").value) || 6)); $('#prGroups').value = Array.from({ length: n }, (_, i) => `第${i + 1}組`).join('\n'); };
 const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
 function addCrit(c = {}) {
   const d = document.createElement('div'); d.className = 'crit-edit';
@@ -837,7 +838,7 @@ $('#qmSave').onclick = async () => {
   if (type === 'peer') {
     const groups = lines($('#prGroups').value).map(x => x.slice(0, 40)).slice(0, 30);
     const rowsC = [...$('#prCritRows').children].map(d => ({ name: d.querySelector('.cr-name').value.trim().slice(0, 40), max: Number(d.querySelector('.cr-max').value) || 5, lo: d.querySelector('.cr-lo').value.trim().slice(0, 20), hi: d.querySelector('.cr-hi').value.trim().slice(0, 20) })).filter(c => c.name);
-    if (groups.length < 2) return toast('至少要兩組');
+    if (groups.length < 1) return toast('至少要一組');
     if (!rowsC.length) return toast('至少要一個互評項目');
     Object.assign(data, { groups, criteria: rowsC.map(c => c.name), scales: rowsC.map(c => ({ max: c.max, lo: c.lo, hi: c.hi })), max: Math.max(...rowsC.map(c => c.max)), comment: $('#prComment').checked, roster: $('#prUseRoster').checked });
   }
@@ -1124,6 +1125,7 @@ async function pickPool() {
   return pool;
 }
 function pkInfo(n) { $('#pkInfo').textContent = `可抽 ${n} 人${pkPicked.length ? `，已抽 ${pkPicked.length} 人` : ''}`; }
+$('#pkSound').checked = sound.on(); $('#pkSound').onchange = () => sound.set($('#pkSound').checked);
 $('#pickBtn').onclick = async () => { $('#pickModal').classList.remove('hidden'); pkInfo((await pickPool()).length); };
 $('#pkClose').onclick = () => $('#pickModal').classList.add('hidden');
 $('#pkScope').onchange = $('#pkNoRepeat').onchange = async () => pkInfo((await pickPool()).length);
@@ -1138,16 +1140,19 @@ $('#pkGo').onclick = async () => {
   const chosen = sh.slice(0, n);
   $('#pkGo').disabled = true;
   const stage = $('#pkStage'); stage.classList.add('rolling');
-  const t0 = Date.now(), dur = 1600;
+  const t0 = Date.now(), dur = 2600; let k = 0;
+  sound.roll(dur / 1000);
   await new Promise(done => {
     (function spin() {
       const el = Date.now() - t0;
       const sample = Array.from({ length: n }, () => pool[Math.floor(Math.random() * pool.length)]);
       stage.innerHTML = sample.map(st => `<div>${esc(st.name)}</div>`).join('');
-      if (el < dur) setTimeout(spin, 40 + el / 18); else done();
+      sound.tick(k++);
+      if (el < dur) setTimeout(spin, 45 + el / 14); else done();
     })();
   });
   stage.classList.remove('rolling');
+  sound.fanfare(); stage.classList.add('landed'); setTimeout(() => stage.classList.remove('landed'), 900);
   stage.innerHTML = chosen.map(st => `<div>${esc(st.name)} <span class="pick-sid">${esc(st.studentId)}</span></div>`).join('');
   chosen.forEach(st => pkPicked.push(st.studentId));
   $('#pkHist').innerHTML = '<b>已抽：</b>' + pkPicked.map(sid => { const st = studentList().find(x => x.studentId === sid); return esc(st ? st.name : sid); }).join('、');
@@ -1272,11 +1277,34 @@ $('#hwSave').onclick = async () => {
   const data = { title: title.slice(0, 200), body: $('#hwBody').value.slice(0, 5000), due, max: Math.max(0, Number($('#hwMax').value) || 0), kinds, allowLate: $('#hwLate').checked };
   try {
     if (editingHw) { await updateDoc(dref('assignments', editingHw), data); toast('已更新作業'); selHw = editingHw; }
-    else { const id = newId(); await setDoc(dref('assignments', id), { ...data, closed: false, published: false, at: serverTimestamp() }); selectHw(id); toast('已發布作業'); }
+    else { const id = newId(); await setDoc(dref('assignments', id), { ...data, closed: false, published: false, at: serverTimestamp() }); selectHw(null); toast('已發布作業'); }
     resetHwForm();
   } catch (e) { fail(e); }
 };
+// 作業 list: one card per assignment, like 公告 (click a card for 繳交狀況 + 評分)
+let HWCNT = {}, hwCntAt = {};
+function renderHwCards() {
+  const now = new Date(), total = studentList().length;
+  HW.forEach(h => {
+    if (hwCntAt[h.id] && Date.now() - hwCntAt[h.id] < 20000) return;
+    hwCntAt[h.id] = Date.now();
+    fb.getCountFromServer(query(col('submissions'), where('hid', '==', h.id))).then(r => { const n = r.data().count; if (HWCNT[h.id] !== n) { HWCNT[h.id] = n; if (!selHw && tab === 'a') renderHwCards(); } }).catch(e => console.error(e));
+  });
+  $('#hwMain').innerHTML = (HW.length ? `<div class="small muted" style="margin:0 2px 8px">共 ${HW.length} 份作業，點一份看繳交狀況與評分</div>` : '') + (HW.map(h => {
+    const past = toDate(h.due) < now;
+    const st = h.closed ? '<span class="pill closed">已停止繳交</span>' : past ? (h.allowLate ? '<span class="pill">已截止（可遲交）</span>' : '<span class="pill closed">已截止</span>') : '<span class="pill live">繳交中</span>';
+    const ways = [h.kinds?.text && '文字', h.kinds?.img && '照片', h.kinds?.link && '連結'].filter(Boolean).join('、');
+    return `<div class="card hw-card" data-hw="${h.id}">
+      <div class="row"><h3>${esc(h.title)}</h3><div class="spacer"></div>${st}${h.published ? '<span class="pill brand">已公布成績</span>' : ''}</div>
+      <div class="small muted" style="margin-top:4px">截止 ${fmtTime(h.due)} · 滿分 ${h.max ?? 100}${ways ? ' · ' + ways : ''}</div>
+      ${h.body ? `<div class="hw-body">${esc(h.body)}</div>` : ''}
+      <div class="row small" style="margin-top:8px"><span>已繳交 <b>${HWCNT[h.id] ?? '…'}</b> / ${total}</span><div class="spacer"></div><span class="muted">查看繳交與評分 ›</span></div>
+    </div>`;
+  }).join('') || '<div class="card muted">還沒有作業。左邊填好後按「發布作業」。</div>');
+  $$('#hwMain [data-hw]').forEach(el => el.onclick = () => selectHw(el.dataset.hw));
+}
 function selectHw(id) {
+  if (!id) hwCntAt = {};
   selHw = id; SUBS = [];
   if (unsubSubs) unsubSubs();
   unsubSubs = id ? onSnapshot(query(col('submissions'), where('hid', '==', id)), snap => { SUBS = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderHw(); }, fail) : null;
@@ -1296,13 +1324,13 @@ function renderHw() {
   }).join('') || '<p class="muted small">還沒有作業</p>';
   $$('#hwList [data-hw]').forEach(el => el.onclick = () => selectHw(el.dataset.hw));
   const h = HW.find(x => x.id === selHw);
-  if (!h) { $('#hwMain').innerHTML = '<div class="card muted">左側新增作業，或點選一份作業查看繳交狀況與評分。</div>'; return; }
+  if (!h) { renderHwCards(); return; }
   const g = (AGR[h.id] || {}).g || {};
   const studs = studentList();
   const subOf = st => SUBS.filter(x => st.uids.includes(x.uid)).sort((a, b) => toDate(b.at) - toDate(a.at))[0];
   const rows = studs.map(st => ({ st, sub: subOf(st) }));
   const nSub = rows.filter(r => r.sub).length, nLate = rows.filter(r => r.sub && r.sub.late).length;
-  $('#hwMain').innerHTML = `<div class="card">
+  $('#hwMain').innerHTML = `<a href="#" id="hwBack" class="hw-back">← 返回作業列表</a><div class="card">
     <div class="row wrap" style="gap:8px"><h3 style="flex:1">${esc(h.title)}</h3>
       <button class="small" data-hact="edit">編輯</button>
       <button class="small" data-hact="${h.closed ? 'open' : 'close'}">${h.closed ? '重新開放繳交' : '停止繳交'}</button>
@@ -1331,6 +1359,7 @@ function renderHw() {
   });
   $$('#hwMain img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
   $$('#hwMain [data-hact]').forEach(b => b.onclick = () => hwAction(h, b.dataset.hact, rows, g).catch(fail));
+  $('#hwBack').onclick = e => { e.preventDefault(); selectHw(null); };
 }
 async function hwAction(h, act, rows, g) {
   const ref = dref('assignments', h.id);

@@ -540,3 +540,11 @@ body.stu .clickable,body.stu a{color:#2f9d6c}
 body.stu .rc-time{color:#505565}
 body.stu{max-width:none;margin:0;padding:0}
 div.stu{max-width:768px;background:#f9f9f9;min-height:calc(100vh - 57px);padding:16px 16px 90px}
+.pick-stage.landed{animation:landed .9s ease}
+@keyframes landed{0%{transform:scale(.8)}35%{transform:scale(1.15);background:#fff6d6}100%{transform:scale(1)}}
+body.tch .tabs{grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-template-columns:repeat(4,1fr)}
+.hw-card{margin-bottom:12px;cursor:pointer}
+.hw-card:hover{border-color:#9ac3e6}
+.hw-card .pill{margin-left:6px}
+.hw-body{white-space:pre-wrap;margin:8px 0 0;color:#555;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hw-back{display:inline-block;margin:0 0 10px;color:#666;text-decoration:none}

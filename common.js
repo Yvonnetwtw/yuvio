@@ -78,3 +78,29 @@ export function notConfiguredHTML() {
   <p>請打開 <code>config.js</code>，貼上 Firebase 的設定（firebaseConfig），再重新上傳到 GitHub。</p>
   <p class="muted small">詳細步驟請看 SETUP.md。</p></div>`;
 }
+
+// ---------- sound effects (original, made with Web Audio; no files to download) ----------
+let actx = null;
+const ac = () => (actx = actx || new (window.AudioContext || window.webkitAudioContext)());
+export const sound = {
+  on() { try { return localStorage.getItem('yuvio_sound') !== 'off'; } catch { return true; } },
+  set(v) { try { localStorage.setItem('yuvio_sound', v ? 'on' : 'off'); } catch { } },
+  tone(f, t0, d, type = 'square', vol = 0.08) {
+    try {
+      const c = ac(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime + t0;
+      o.type = type; o.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d + 0.03);
+    } catch { }
+  },
+  // short "tick" for each name while spinning (pitch climbs as it speeds up)
+  tick(i) { if (!this.on()) return; this.tone(i % 2 ? 900 : 700, 0, 0.05, 'square', 0.05); },
+  // drum roll under the spin
+  roll(sec) { if (!this.on()) return; for (let t = 0; t < sec; t += 0.045) this.tone(110 + Math.random() * 30, t, 0.04, 'triangle', 0.05 + t / sec * 0.05); },
+  // "ta-da!" fanfare when the name lands
+  fanfare() {
+    if (!this.on()) return;
+    [[523, 0, .13], [659, .13, .13], [784, .26, .13], [1047, .39, .6]].forEach(([f, t, d]) => { this.tone(f, t, d, 'triangle', 0.14); this.tone(f / 2, t, d, 'square', 0.04); });
+    [1568, 2093, 2637, 3136].forEach((f, i) => this.tone(f, 0.62 + i * 0.07, 0.18, 'sine', 0.05));
+  },
+};
