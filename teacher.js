@@ -1,3 +1,4 @@
+import { renderWall, slideshow } from './wall.js';
 import { fb, auth, db, configured, $, $$, esc, toast, sound, fmtTime, isoTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
 const { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, writeBatch } = fb;
 
@@ -53,11 +54,48 @@ async function route() {
 }
 
 // ---------- courses ----------
+// ---------- 轉移課程: old account offers, new account accepts ----------
+let MYCOURSES = [];
+async function renderMoveIn() {
+  const box = $('#moveBox'); box.innerHTML = '';
+  try {
+    const snap = await getDocs(query(collection(db, 'courses'), where('moveTo', '==', (user.email || '').toLowerCase())));
+    const inc = snap.docs.filter(d => d.data().owner !== user.uid);
+    if (!inc.length) return;
+    box.innerHTML = `<div class="card move-card"><b>📦 有 ${inc.length} 門課程要轉到這個帳號</b><div class="small muted" style="margin:6px 0">${inc.map(d => esc(d.data().name)).join('、')}</div>
+      <p class="small">接收後，課程、學生、題目、作答和點名紀錄都會在這個帳號；原帳號就看不到了。</p><button class="primary" id="moveAccept">接收全部課程</button></div>`;
+    $('#moveAccept').onclick = async () => {
+      $('#moveAccept').disabled = true;
+      try {
+        const b = writeBatch(db);
+        inc.forEach(d => b.update(d.ref, { owner: user.uid, moveTo: '', teacherName: d.data().teacherName || user.displayName || '' }));
+        await b.commit(); toast(`已接收 ${inc.length} 門課程`); loadCourses();
+      } catch (e) { fail(e); $('#moveAccept').disabled = false; }
+    };
+  } catch (e) { console.error(e); }
+}
+$('#moveBtn').onclick = async () => {
+  const pending = MYCOURSES.filter(c => c.moveTo);
+  if (pending.length && confirm(`有 ${pending.length} 門課正在等待 ${pending[0].moveTo} 接收。\n要取消轉移嗎？（按「取消」則可以改寄到別的帳號）`)) {
+    const b = writeBatch(db); pending.forEach(c => b.update(doc(db, 'courses', c.id), { moveTo: '' })); await b.commit().catch(fail); toast('已取消轉移'); return loadCourses();
+  }
+  const to = (prompt('把「所有課程」轉到哪個 Google 帳號？\n（對方也必須是 YUVIO 教師帳號，登入後按「接收全部課程」）', 'cc36@gm.cnu.edu.tw') || '').trim().toLowerCase();
+  if (!to) return;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return toast('email 格式不對');
+  if (to === (user.email || '').toLowerCase()) return toast('這就是目前的帳號');
+  if (!confirm(`把 ${MYCOURSES.length} 門課程轉給 ${to}？\n對方登入 YUVIO 按「接收」之前，你仍然可以使用和取消。`)) return;
+  try {
+    const b = writeBatch(db); MYCOURSES.forEach(c => b.update(doc(db, 'courses', c.id), { moveTo: to })); await b.commit();
+    toast(`已送出，請用 ${to} 登入 YUVIO 接收`); loadCourses();
+  } catch (e) { fail(e); }
+};
 async function loadCourses() {
   show('vCourses'); $('#crumb').textContent = user.email;
   $('#newCourseBtn').classList.remove('hidden');
   try {
     const snap = await getDocs(query(collection(db, 'courses'), where('owner', '==', user.uid)));
+    renderMoveIn(); MYCOURSES = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    $('#moveBtn').classList.toggle('hidden', !MYCOURSES.length);
     const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.semester || '').localeCompare(a.semester || '') || a.name.localeCompare(b.name));
     const sems = [...new Set(list.map(c => c.semester || '其他'))];
     $('#courseGrid').innerHTML = list.length ? sems.map(sem => `<div class="sem-line"><i></i>學期 ${esc(sem)}</div><div class="zcourses">` +
@@ -65,6 +103,7 @@ async function loadCourses() {
       <div class="zcourse" data-id="${c.id}">
         <div class="zc-n">課程人數：${c.studentCount || 0}</div>
         <div class="zc-name">${esc(c.name)}</div>
+        ${c.moveTo ? `<div class="zc-move">📦 等待 ${esc(c.moveTo)} 接收</div>` : ''}
         <div class="zc-code">${esc(c.code)}</div>
         <div class="zc-btns"><button data-go="r">開啟點名</button><button data-go="">進入課程</button></div>
       </div>`).join('') + '</div>').join('') : '<p class="muted">還沒有課程。按「＋ 新增課程」開始。</p>';
@@ -101,6 +140,35 @@ $('#newCourseBtn').onclick = async () => {
 $('#backBtn').onclick = () => location.hash = '';
 
 // ---------- open course (live listeners) ----------
+// roster lines pasted with the old 加選 put the email inside the name ("林岱蓉 B1201059@gm.cnu.edu.tw"): split them once
+let rosterFixed = null;
+function fixRosterEmails() {
+  if (!C || rosterFixed === C.id) return;
+  const re = /\s*([^@\s]+@[^@\s]+\.[^@\s]+)\s*/;
+  const bad = (C.roster || []).filter(r => re.test(r.name || ''));
+  rosterFixed = C.id; if (!bad.length) return;
+  const rosterEmail = { ...(C.rosterEmail || {}) };
+  const roster = (C.roster || []).map(r => {
+    const m = (r.name || '').match(re); if (!m) return r;
+    const email = m[1].toLowerCase(), name = (r.name.replace(re, ' ').trim() || r.name).slice(0, 40);
+    rosterEmail[r.studentId] = email; return { ...r, name, email };
+  });
+  updateDoc(doc(db, 'courses', C.id), { roster, rosterEmail }).then(() => toast(`已整理 ${bad.length} 位學生的 email`)).catch(e => console.error(e));
+}
+// ---------- 作品牆 ----------
+let WALL = { walls: [], posts: [], likes: [], cmts: [] }, wallUI = { open: new Set(), form: null }, wallT;
+function renderWallT() {
+  if (!C || tab !== 'w') return;
+  // don't redraw under the teacher's typing
+  const a = document.activeElement; if (a && a.closest && a.closest('#wallT') && /INPUT|TEXTAREA/.test(a.tagName)) { clearTimeout(wallT); wallT = setTimeout(renderWallT, 1500); return; }
+  renderWall($('#wallT'), { cid: C.id, me: { uid: user.uid, studentId: '', name: C.teacherName || user.displayName || '老師' }, teacher: true, roster: studentList().map(x => ({ studentId: x.studentId, name: x.name })), ...WALL, ui: wallUI, refresh: renderWallT });
+  if (!WALL.walls.length) $('#wallT').insertAdjacentHTML('afterbegin', '<div class="card muted">還沒有欄位。按「＋ 新增欄位」，例如：U1_resume、期中作品、生長變化。</div>');
+}
+$('#wAddCol').onclick = async () => {
+  const t = (prompt('欄位名稱（例：U1_resume(1-10)）') || '').trim(); if (!t) return;
+  try { await setDoc(dref('walls', newId()), { title: t.slice(0, 80), open: true, order: WALL.walls.length, at: serverTimestamp() }); } catch (e) { fail(e); }
+};
+$('#wShow').onclick = () => slideshow({ ...WALL });
 function closeCourse() { unsub.forEach(f => f()); unsub = []; if (unsubAns) unsubAns(); unsubAns = null; if (unsubChk) unsubChk(); unsubChk = null; C = null; counts = null; RC = []; RCK = {}; CHK = []; CHK_ALL = []; selRc = null; rcSummary = null; TOP = []; POSTS = []; selTop = null; HW = []; SUBS = []; AGR = {}; selHw = null; if (unsubSubs) unsubSubs(); unsubSubs = null; editingHw = null; STATS = null; }
 async function openCourse(cid) {
   firstQSnap = true; curFolder = null; CNT = {}; cntAt = {}; selMode = false; selSet = new Set(); lastSaved = null;
@@ -118,14 +186,14 @@ async function openCourse(cid) {
   ['#code0', '#code1'].forEach(x => $(x).textContent = C.code);
   ['#url0', '#url1'].forEach(x => $(x).textContent = url);
   renderHeader();
-  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; renderHeader(); renderQList(); renderDisc(); renderGroups(); renderStudents(); syncCount(); } }, fail));
+  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; fixRosterEmails(); renderHeader(); renderQList(); renderDisc(); renderGroups(); renderStudents(); syncCount(); } }, fail));
   unsub.push(onSnapshot(col('questions'), snap => {
     Q = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.createdAt) || 0) - (toDate(b.createdAt) || 0));
     if (firstQSnap) { firstQSnap = false; if (!selQ) { const live = Q.find(q => q.status === 'live'); if (live) selectQ(live.id); } }
     renderQList(); renderDetail();
   }, fail));
   unsub.push(onSnapshot(col('keys'), snap => { KEYS = {}; KEYX = {}; snap.docs.forEach(d => { KEYS[d.id] = d.data().correct || []; KEYX[d.id] = d.data(); }); renderDetail(); }, fail));
-  unsub.push(onSnapshot(col('students'), snap => { STU = {}; snap.docs.forEach(d => STU[d.id] = d.data()); renderHeader(); renderDetail(); renderStudents(); renderAnns(); renderGroups(); syncCount(); }, fail));
+  unsub.push(onSnapshot(col('students'), snap => { STU = {}; snap.docs.forEach(d => STU[d.id] = d.data()); renderWallT(); renderHeader(); renderDetail(); renderStudents(); renderAnns(); renderGroups(); syncCount(); }, fail));
   unsub.push(onSnapshot(col('announcements'), snap => { ANN = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('reads'), snap => { READS = snap.docs.map(d => d.data()); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('rollcalls'), snap => {
@@ -137,6 +205,9 @@ async function openCourse(cid) {
   unsub.push(onSnapshot(col('checkins'), snap => { CHK_ALL = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderRc(); }, fail));
   unsub.push(onSnapshot(col('assignments'), snap => { HW = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderHw(); }, fail));
   unsub.push(onSnapshot(col('agrades'), snap => { AGR = {}; snap.docs.forEach(d => AGR[d.id] = d.data()); renderHw(); }, fail));
+  WALL = { walls: [], posts: [], likes: [], cmts: [] }; wallUI = { open: new Set(), form: null };
+  [['walls', 'walls'], ['wposts', 'posts'], ['wlikes', 'likes'], ['wcomments', 'cmts']].forEach(([n, k]) =>
+    unsub.push(onSnapshot(col(n), snap => { WALL[k] = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderWallT(); }, fail)));
   unsub.push(onSnapshot(col('topics'), snap => { TOP = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderDisc(); }, fail));
   unsub.push(onSnapshot(col('posts'), snap => { POSTS = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.at) || Date.now()) - (toDate(b.at) || Date.now())); renderDisc(); }, fail));
   renderAll();
@@ -156,7 +227,7 @@ function studentList() {
     x.uids.push(uid);
     if ((toDate(s.lastSeen) || 0) > (toDate(x.lastSeen) || 0)) x.lastSeen = s.lastSeen;
   });
-  ((C && C.roster) || []).forEach(r => { if (!by[r.studentId] && !dropped.has(r.studentId)) by[r.studentId] = { studentId: r.studentId, name: r.name, uids: [], pending: true }; });
+  ((C && C.roster) || []).forEach(r => { if (!by[r.studentId] && !dropped.has(r.studentId)) by[r.studentId] = { studentId: r.studentId, name: r.name, email: r.email || '', uids: [], pending: true }; });
   return Object.values(by).sort((a, b) => a.studentId.localeCompare(b.studentId));
 }
 // keep 修課人數 on the course doc (students can read it)
@@ -164,7 +235,7 @@ let cntT;
 function syncCount() {
   if (!C) return; const n = studentList().length;
   if (C.studentCount === n) return;
-  clearTimeout(cntT); cntT = setTimeout(() => updateDoc(doc(db, 'courses', C.id), { studentCount: n }).catch(() => {}), 1500);
+  clearTimeout(cntT); const cid = C.id; cntT = setTimeout(() => updateDoc(doc(db, 'courses', cid), { studentCount: n }).catch(() => {}), 1500);
 }
 
 $$('.tabs button').forEach(b => b.onclick = () => {
@@ -173,8 +244,8 @@ $$('.tabs button').forEach(b => b.onclick = () => {
 });
 function renderAll() {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ['a', 'q', 'd', 'r', 's', 't', 'x'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
-  renderQList(); renderDetail(); renderAnns(); renderStudents(); renderRc(); renderDisc(); renderHw(); renderGroups();
+  ['a', 'q', 'd', 'r', 's', 't', 'x', 'w'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  renderWallT(); renderQList(); renderDetail(); renderAnns(); renderStudents(); renderRc(); renderDisc(); renderHw(); renderGroups();
 }
 
 // ---------- question bank (Zuvio style: folders card + question cards) ----------
@@ -1618,15 +1689,27 @@ $('#addStu').onclick = () => { $('#addModal').classList.remove('hidden'); $('#ad
 $('#addClose').onclick = () => $('#addModal').classList.add('hidden');
 $('#addText').oninput = () => { const n = parseRoster($('#addText').value).length; $('#addInfo').textContent = n ? `讀到 ${n} 位` : ''; };
 function parseRoster(t) {
-  return t.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const m = l.split(/[\t,，\s]+/).filter(Boolean); return m.length >= 2 ? { studentId: m[0].slice(0, 30), name: m.slice(1).join(' ').slice(0, 40) } : null; }).filter(Boolean);
+  // 學號 姓名 [email]  (email optional; any column order after 學號)
+  return t.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.split(/[\t,，\s]+/).filter(Boolean);
+    const email = (m.find(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)) || '').toLowerCase();
+    const rest = m.filter(x => x.toLowerCase() !== email);
+    return rest.length >= 2 ? { studentId: rest[0].slice(0, 30), name: rest.slice(1).join(' ').slice(0, 40), ...(email ? { email: email.slice(0, 120) } : {}) } : null;
+  }).filter(Boolean);
 }
 $('#addGo').onclick = async () => {
-  const add = parseRoster($('#addText').value); if (!add.length) return toast('格式：一行一位「學號 姓名」');
+  const add = parseRoster($('#addText').value); if (!add.length) return toast('格式：一行一位「學號 姓名 email」（email 可省略）');
   const ids = new Set(add.map(r => r.studentId));
   const roster = [...(C.roster || []).filter(r => !ids.has(r.studentId)), ...add];
+  // 學號 → Google account lock (Firebase rules only let this account claim the 學號)
+  const rosterEmail = { ...(C.rosterEmail || {}) };
+  add.forEach(r => { if (r.email) rosterEmail[r.studentId] = r.email; else delete rosterEmail[r.studentId]; });
+  const clash = add.filter(r => r.email && STU && Object.values(STU).some(s => s.studentId === r.studentId && s.email && s.email.toLowerCase() !== r.email));
   try {
-    await updateDoc(doc(db, 'courses', C.id), { roster, dropped: (C.dropped || []).filter(x => !ids.has(x)) });
-    $('#addModal').classList.add('hidden'); toast(`已加選 ${add.length} 位`);
+    await updateDoc(doc(db, 'courses', C.id), { roster, rosterEmail, dropped: (C.dropped || []).filter(x => !ids.has(x)) });
+    $('#addModal').classList.add('hidden');
+    toast(`已加選 ${add.length} 位（${add.filter(r => r.email).length} 位有 email）`);
+    if (clash.length) alert(`注意：${clash.map(r => r.studentId).join('、')} 已經用別的 Google 帳號加入了。\n如果那不是本人，請按「退選」再「復原」，讓正確的帳號重新加入。`);
   } catch (e) { fail(e); }
 };
 $('#stuCsv').onclick = () => {
@@ -1687,7 +1770,7 @@ $('#delCourse').onclick = async () => {
     const cid = C.id, code = C.code;
     closeCourse();
     const refs = [];
-    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'posts', 'topics', 'subimgs', 'submissions', 'feedback', 'agrades', 'assignments', 'pubstats', 'students', 'sids'])
+    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'posts', 'topics', 'subimgs', 'submissions', 'feedback', 'agrades', 'assignments', 'pubstats', 'students', 'sids', 'walls', 'wposts', 'wlikes', 'wcomments'])
       (await getDocs(collection(db, 'courses', cid, n))).docs.forEach(d => refs.push(d.ref));
     await commitDeletes(refs);
     const b = writeBatch(db); b.delete(doc(db, 'codes', code)); b.delete(doc(db, 'courses', cid)); await b.commit();

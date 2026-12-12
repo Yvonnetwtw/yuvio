@@ -1,3 +1,4 @@
+import { renderWall } from './wall.js';
 import { fb, auth, db, configured, $, $$, esc, toast, fmtTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
 const { doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, writeBatch } = fb;
 
@@ -200,6 +201,10 @@ async function joinCourse(code) {
     const p = prev.exists() ? prev.data() : null;
     if (!p || p.studentId !== me.studentId || p.name !== me.name || p.email !== gUser.email || !p.lastSeen || Date.now() - toDate(p.lastSeen) > 6 * 3600e3) {
       // one Google account per 學號 in each course
+      const cinfo = (await getDoc(doc(db, 'courses', cid))).data() || {};
+      const want = (cinfo.rosterEmail || {})[me.studentId];
+      if (want && want !== (gUser.email || '').toLowerCase())
+        throw Object.assign(new Error(`學號 ${me.studentId} 在老師的名單上登記的是另一個 Google 帳號（${want.replace(/^(.).*(@.*)$/, '$1***$2')}）。\n請用那個帳號登入，或請老師更正。`), { code: 'sid-taken' });
       const claimRef = doc(db, 'courses', cid, 'sids', me.studentId);
       const claim = await getDoc(claimRef);
       if (claim.exists() && claim.data().uid !== uid)
@@ -262,6 +267,9 @@ function openCourse(cid, data) {
   unsub.push(onSnapshot(c('assignments'), s => { HWS = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.due) || 0) - (toDate(b.due) || 0)); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(mineQ('submissions'), s => { MYSUB = {}; s.docs.forEach(d => MYSUB[d.data().hid] = d.data()); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(mineQ('feedback'), s => { MYFB = {}; s.docs.forEach(d => MYFB[d.data().hid] = d.data()); render(); }, e => console.error(e)));
+  WALL = { walls: [], posts: [], likes: [], cmts: [] }; wallUI = { open: new Set(), form: null }; discTab = 'disc';
+  [['walls', 'walls'], ['wposts', 'posts'], ['wlikes', 'likes'], ['wcomments', 'cmts']].forEach(([n, k]) =>
+    unsub.push(onSnapshot(c(n), s => { WALL[k] = s.docs.map(d => ({ id: d.id, ...d.data() })); if (pane === 'disc' && discTab === 'wall') render(); }, e => console.error(e))));
   unsub.push(onSnapshot(c('topics'), s => { TOPS = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(c('posts'), s => { POSTS = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.at) || Date.now()) - (toDate(b.at) || Date.now())); if (pane === 'disc') render(); }, e => console.error(e)));
   unsub.push(onSnapshot(doc(db, 'courses', cid, 'pubstats', uid), d => { PUB = d.exists() ? d.data() : null; if (pane === 'ann') render(); }, () => {}));
@@ -750,7 +758,15 @@ function renderRc() {
 }
 
 // ----- d. 回饋討論 (students can start a topic with ＋) -----
+let WALL = { walls: [], posts: [], likes: [], cmts: [] }, wallUI = { open: new Set(), form: null }, discTab = 'disc', wallTimer;
 function renderDisc() {
+  if (discTab === 'wall' && !newTopic && !openTop) {
+    const a = document.activeElement; if (a && a.closest && a.closest('#pane') && /INPUT|TEXTAREA/.test(a.tagName)) { clearTimeout(wallTimer); wallTimer = setTimeout(render, 1500); return; }
+    $('#pane').innerHTML = subTabs('wall', ['disc', '討論區'], ['wall', '作品牆']) + '<div id="wallS"></div>';
+    renderWall($('#wallS'), { cid: courseId, me: { uid, studentId: me.studentId, name: me.name }, teacher: false, ...WALL, ui: wallUI, refresh: render });
+    $$('#pane [data-st]').forEach(b => b.onclick = () => { discTab = b.dataset.st; render(); });
+    return;
+  }
   const on = course && course.discussOn !== false;
   if (newTopic) {
     $('#pane').innerHTML = `<div class="card"><h3>＋ 發起討論</h3>
@@ -769,13 +785,14 @@ function renderDisc() {
     return;
   }
   if (!openTop) {
-    $('#pane').innerHTML = (on ? '<button class="primary fab-plus" id="ntBtn" title="發起討論">＋</button>' : '') +
+    $('#pane').innerHTML = subTabs('disc', ['disc', '討論區'], ['wall', '作品牆']) + (on ? '<button class="primary fab-plus" id="ntBtn" title="發起討論">＋</button>' : '') +
       (TOPS.length ? TOPS.map(t => {
         const n = POSTS.filter(p => p.tid === t.id).length, mine = POSTS.some(p => p.tid === t.id && p.uid === uid);
         return `<div class="topic-card" data-top="${t.id}"><div class="row small muted" style="gap:6px"><span>${esc(t.name || course.teacherName || '老師')}</span>· ${ymd(t.at)}<div class="spacer"></div>${mine ? '<span class="chip done">已回覆</span>' : ''}${n} 則回覆</div><div style="font-weight:600;font-size:16px;margin-top:4px">${esc(t.title)}</div></div>`;
       }).join('') : (on ? emptyState('目前沒有討論', '你可以在這與其他人進行討論，按右下角 ＋ 發起', '💬') : emptyState('回饋功能關閉中', '老師開啟後才能使用回饋功能', '🔒')).replace(/<button class="fab"[^>]*>↻<\/button>/, ''));
     const nb = $('#ntBtn'); if (nb) nb.onclick = () => { newTopic = true; render(); };
     $$('#pane [data-top]').forEach(el => el.onclick = () => { openTop = el.dataset.top; render(); window.scrollTo(0, 0); });
+    $$('#pane [data-st]').forEach(b => b.onclick = () => { discTab = b.dataset.st; render(); });
     return;
   }
   const t = TOPS.find(x => x.id === openTop); if (!t) { openTop = null; return renderDisc(); }

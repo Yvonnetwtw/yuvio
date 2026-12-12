@@ -29,8 +29,10 @@
 <div id="vCourses" class="wrap hidden">
   <div class="row" style="margin-bottom:16px">
     <h2>我的課程</h2><div class="spacer"></div>
+    <button id="moveBtn" class="hidden">📦 轉移課程到其他帳號</button>
     <button class="primary" id="newCourseBtn">＋ 新增課程</button>
   </div>
+  <div id="moveBox"></div>
   <div id="courseGrid" class="grid-courses"></div>
 </div>
 
@@ -48,6 +50,7 @@
     <button data-tab="s">修課／分組名單</button>
     <button data-tab="t">統計資料下載</button>
     <button data-tab="x">課程設定</button>
+    <button data-tab="w">作品牆</button>
   </div>
   </div>
   <div id="liveDock" class="live-dock hidden noprez"></div>
@@ -187,6 +190,16 @@
     </div>
   </div>
 
+  <!-- 作品牆 tab -->
+  <div id="tab-w" class="hidden">
+    <div class="page-title noprez"><div class="spacer"></div><b>作品牆</b><div class="spacer"></div></div>
+    <div class="row wrap noprez" style="gap:8px;margin-bottom:12px">
+      <button class="primary" id="wAddCol">＋ 新增欄位</button><button id="wShow">▶ 投影播放</button>
+      <span class="small muted">學生：課程 → 回饋討論 → 作品牆。欄位可以「關閉張貼」。照片自動壓縮；影片、PPT 請學生貼 Google 雲端或 YouTube 連結。</span>
+    </div>
+    <div id="wallT"></div>
+  </div>
+
   <!-- Students tab -->
   <div id="tab-s" class="hidden">
     <div class="subtabs"><button data-sub="roster" class="on">修課名單</button><button data-sub="groups">分組名單</button></div>
@@ -293,8 +306,8 @@
 <div id="addModal" class="modal hidden">
   <div class="card" style="width:min(560px,100%)">
     <div class="row"><h3>加選學生</h3><div class="spacer"></div><button class="ghost" id="addClose">✕</button></div>
-    <p class="small muted">一行一位：<b>學號 姓名</b>（可以直接從 Excel 複製兩欄貼上）。</p>
-    <textarea id="addText" rows="10" placeholder="B11234001 王小明&#10;B11234002 陳小華"></textarea>
+    <p class="small muted">一行一位：<b>學號 姓名 email</b>（可以直接從 Excel 複製三欄貼上；email 可省略）。<br>有填 email 的話，只有那個 Google 帳號能用這個學號加入，別人冒用會被擋下。</p>
+    <textarea id="addText" rows="10" placeholder="B11234001 王小明 wang@gmail.com&#10;B11234002 陳小華 chen@g.ksu.edu.tw&#10;B11234003 林美美"></textarea>
     <div class="row" style="margin-top:10px"><span class="small muted" id="addInfo"></span><div class="spacer"></div><button class="primary" id="addGo">加入名單</button></div>
   </div>
 </div>
