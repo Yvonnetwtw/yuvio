@@ -1,5 +1,5 @@
-import { renderWall, slideshow } from './wall.js';
-import { fb, auth, db, configured, $, $$, esc, toast, sound, fmtTime, isoTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
+import { renderWall, slideshow, shareUrl } from './wall.js';
+import { fb, auth, db, configured, $, $$, esc, toast, sound, fmtTime, isoTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS, optList, limitText } from './common.js';
 const { doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, writeBatch } = fb;
 
 let user = null;
@@ -161,14 +161,19 @@ function renderWallT() {
   if (!C || tab !== 'w') return;
   // don't redraw under the teacher's typing
   const a = document.activeElement; if (a && a.closest && a.closest('#wallT') && /INPUT|TEXTAREA/.test(a.tagName)) { clearTimeout(wallT); wallT = setTimeout(renderWallT, 1500); return; }
-  renderWall($('#wallT'), { cid: C.id, me: { uid: user.uid, studentId: '', name: C.teacherName || user.displayName || '老師' }, teacher: true, roster: studentList().map(x => ({ studentId: x.studentId, name: x.name })), ...WALL, ui: wallUI, refresh: renderWallT });
+  renderWall($('#wallT'), { cid: C.id, courseName: C.name, me: { uid: user.uid, studentId: '', name: C.teacherName || user.displayName || '老師' }, teacher: true, roster: studentList().map(x => ({ studentId: x.studentId, name: x.name })), ...WALL, ui: wallUI, refresh: renderWallT });
   if (!WALL.walls.length) $('#wallT').insertAdjacentHTML('afterbegin', '<div class="card muted">還沒有欄位。按「＋ 新增欄位」，例如：U1_resume、期中作品、生長變化。</div>');
 }
 $('#wAddCol').onclick = async () => {
   const t = (prompt('欄位名稱（例：U1_resume(1-10)）') || '').trim(); if (!t) return;
-  try { await setDoc(dref('walls', newId()), { title: t.slice(0, 80), open: true, order: WALL.walls.length, at: serverTimestamp() }); } catch (e) { fail(e); }
+  try { await setDoc(dref('walls', newId()), { title: t.slice(0, 80), open: true, view: 'all', order: WALL.walls.length, at: serverTimestamp() }); } catch (e) { fail(e); }
 };
 $('#wShow').onclick = () => slideshow({ ...WALL });
+$('#wShare').onclick = () => {
+  const on = WALL.walls.filter(w => w.pub);
+  if (!on.length) return alert('還沒有公開的欄位。\n請在欄位的 ⋮ →「🔗 公開分享連結」開啟，就會有不用登入的展示網頁。');
+  prompt(`整面牆的公開連結（顯示 ${on.length} 個公開欄位：${on.map(w => w.title).join('、')}）\n複製後可以傳給主任或在研討會展示：`, shareUrl(C.id));
+};
 function closeCourse() { unsub.forEach(f => f()); unsub = []; if (unsubAns) unsubAns(); unsubAns = null; if (unsubChk) unsubChk(); unsubChk = null; C = null; counts = null; RC = []; RCK = {}; CHK = []; CHK_ALL = []; selRc = null; rcSummary = null; TOP = []; POSTS = []; selTop = null; HW = []; SUBS = []; AGR = {}; selHw = null; if (unsubSubs) unsubSubs(); unsubSubs = null; editingHw = null; STATS = null; }
 async function openCourse(cid) {
   firstQSnap = true; curFolder = null; CNT = {}; cntAt = {}; selMode = false; selSet = new Set(); lastSaved = null;
@@ -440,7 +445,7 @@ function selectQ(id) {
   if (!id) window.scrollTo(0, 0);
   renderQList(); renderDetail();
 }
-function countsFor(q, ans) { return (q.options || []).map((_, i) => ans.filter(a => (a.choice || []).includes(i)).length); }
+function countsFor(q, ans) { return optList(q).map((_, i) => ans.filter(a => (a.choice || []).includes(i)).length); }
 // Keep the stats students see up to date while results are shown
 let statsT;
 const sameSet = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
@@ -517,15 +522,16 @@ function pieSVG(counts, size = 170) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${out}</svg>`;
 }
 // one choice question: pie + option boxes; names per option when 作答人名 is on
-function voteBlock(options, pick, correct) {
+let anonNow = false;
+function voteBlock(options, pick, correct, imgs) {
   const counts = options.map((_, j) => pick.filter(p => p.choice.includes(j)).length), n = pick.length;
   const showOk = DISP.correct && correct && correct.length;
   let h = '';
   if (DISP.votes) h += `<div class="vc-body"><div class="vc-pie">${pieSVG(counts)}</div><div class="vc-opts">` + options.map((o, j) => {
     const ok = showOk && correct.includes(j);
-    return `<div class="opt-wrap"><span class="ob-i">${ok ? '<span class="zj">正解</span>' : j + 1}</span><div class="opt-box ${ok ? 'ok' : ''}" style="border-left-color:${OPT_COLORS[j % OPT_COLORS.length]}"><div class="ob-t">${esc(o)}</div>
+    return `<div class="opt-wrap"><span class="ob-i">${ok ? '<span class="zj">正解</span>' : j + 1}</span><div class="opt-box ${ok ? 'ok' : ''}" style="border-left-color:${OPT_COLORS[j % OPT_COLORS.length]}"><div class="ob-t">${imgs && imgs[j] ? `<img class="ob-img" src="${imgs[j]}" data-lb>` : ''}${esc(o)}</div>
       <div class="ob-v">${counts[j]}票<br><span class="small">(${n ? (counts[j] * 100 / n).toFixed(2) : '0.00'}%)</span></div>
-      <button class="ob-dice" data-dice="${esc(JSON.stringify(pick.filter(p => p.choice.includes(j)).map(p => p.name)))}" title="從選這個答案的同學隨機抽一位">🎲</button></div>
+      ${anonNow ? '' : `<button class="ob-dice" data-dice="${esc(JSON.stringify(pick.filter(p => p.choice.includes(j)).map(p => p.name)))}" title="從選這個答案的同學隨機抽一位">🎲</button>`}</div>
       ${DISP.names ? `<div class="ob-names">${pick.filter(p => p.choice.includes(j)).map(p => `<span>${esc(p.name)}</span>`).join('') || '<span class="muted">—</span>'}</div>` : ''}</div>`;
   }).join('') + '</div></div>';
   if (DISP.names && correct && correct.length && DISP.correct) {
@@ -533,6 +539,10 @@ function voteBlock(options, pick, correct) {
     h += `<div class="rw-names"><div><b class="ok-c">答對 ${right.length} 人</b>：${right.map(p => esc(p.name)).join('、') || '—'}</div><div><b class="no-c">答錯 ${wrong.length} 人</b>：${wrong.map(p => esc(p.name)).join('、') || '—'}</div></div>`;
   }
   return h;
+}
+function otherBlock(q) {
+  const k = q.options.length, list = ANS.filter(a => (a.choice || []).includes(k) && a.text);
+  return `<div class="other-list"><b>「其他」的回答（${list.length}）</b>${list.map(a => `<div><span>${esc(a.text)}</span>${DISP.names ? ` <span class="muted small">— ${esc(a.name)}</span>` : ''}</div>`).join('') || '<div class="muted">—</div>'}</div>`;
 }
 function textBlock(list) {   // list: [{name, sid, text, image, extra}]
   if (!DISP.text) return '';
@@ -590,9 +600,10 @@ function renderDetail() {
   $('#qRoster').innerHTML = roster.map(s => `<span class="${done.has(s.studentId) ? 'did' : ''}" title="${esc(s.studentId)}">${esc(s.name)}</span>`).join('') || '<span class="muted">還沒有學生加入</span>';
 
   const correct = KEYS[q.id] || [];
-  let html = '';
+  let html = q.anon && q.type !== 'survey' ? '<p class="small muted">🙈 匿名作答：不顯示學生姓名。</p>' : '';
+  const keepNames = DISP.names; if (q.anon) DISP.names = false; anonNow = !!q.anon;
   if (q.type === 'single' || q.type === 'multi') {
-    html += `<div class="vote-card"><div class="vc-head"><b>${TYPE_LABEL[q.type]}</b></div>${voteBlock(q.options, ANS.map(a => ({ name: a.name, choice: a.choice || [] })), correct)}</div>`;
+    html += `<div class="vote-card"><div class="vc-head"><b>${TYPE_LABEL[q.type]}</b></div>${voteBlock(optList(q), ANS.map(a => ({ name: a.name, choice: a.choice || [] })), correct, q.optImgs)}${q.other ? otherBlock(q) : ''}</div>`;
   } else if (q.type === 'quiz') {
     html += quizResultsHTML(q);
   } else if (q.type === 'peer') {
@@ -602,6 +613,7 @@ function renderDetail() {
   } else {
     html += textBlock(ANS.map(a => ({ name: a.name, sid: a.studentId, text: a.text, image: a.image })));
   }
+  DISP.names = keepNames;
   $('#results').innerHTML = html;
   $$('#results img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
   $$('#results [data-hw]').forEach(b => b.onclick = () => { histW = Number(b.dataset.hw); renderDetail(); });
@@ -628,9 +640,10 @@ function questionCsv(q, ANS = window.__ANS || []) {
   const head = ['學號', '姓名', ...(q.type === 'quiz' || q.type === 'survey' ? items.map((it, i) => `第${i + 1}題`) : ['答案']), ...(q.type === 'quiz' ? ['總分'] : (q.type === 'single' || q.type === 'multi') ? ['正確'] : []), '作答時間'];
   const ans = a => (q.type === 'quiz' || q.type === 'survey') ? items.map((it, i) => { const x = (a.items || [])[i] || {}; return it.type === 'text' ? (x.text || '') : (x.choice || []).map(j => j + 1).join(','); })
     : q.type === 'peer' ? [(a.items || []).map(r => `${q.groups[r.g]}:${(r.s || []).join('/')}`).join(' ')]
-    : [(q.type === 'single' || q.type === 'multi') ? (a.choice || []).map(j => j + 1).join(',') : (a.text || '') + (a.image ? ' [照片]' : '')];
+    : [(q.type === 'single' || q.type === 'multi') ? (a.choice || []).map(j => j === q.options.length ? `其他:${a.text || ''}` : j + 1).join(',') : (a.text || '') + (a.image ? ' [照片]' : '')];
   const extra = a => q.type === 'quiz' ? [quizScore(q, a).total] : (q.type === 'single' || q.type === 'multi') ? [(KEYS[q.id] || []).length ? (sameSet(a.choice, KEYS[q.id]) ? '✓' : '✗') : ''] : [];
-  const rows = [...ANS].sort((a, b) => a.studentId.localeCompare(b.studentId)).map(a => [a.studentId, a.name, ...ans(a), ...extra(a), isoTime(a.at)]);
+  const rows = [...ANS].sort((a, b) => a.studentId.localeCompare(b.studentId)).map(a => [q.anon ? '' : a.studentId, q.anon ? '匿名' : a.name, ...ans(a), ...extra(a), isoTime(a.at)]);
+  if (q.anon) rows.sort(() => Math.random() - .5);
   download(`${C.name}_${q.title.slice(0, 20)}.csv`, '﻿' + [head, ...rows].map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
 }
 function quizResultsHTML(q) {
@@ -781,7 +794,9 @@ function openEditor(q, preset) {
   if (quickStart) preset = 'single';
   $('#qmTitle').textContent = q ? '編輯' : quickStart ? '⚡ 快問快答（儲存後立即開始作答）' : '新增：' + TYPE_LABEL[preset || 'single'];
   $('#qmSave').textContent = quickStart ? '▶ 開始作答' : '儲存';
-  $('#qmType').value = q ? q.type : (preset || 'single');
+  $('#qmType').value = q ? (q.type === 'image' ? 'text' : q.type) : (preset === 'image' ? 'text' : preset || 'single');
+  const pr = q ? (q.type === 'image' ? 'must' : q.photo || 'no') : 'opt';
+  $$('input[name=photoRule]').forEach(r => r.checked = r.value === pr);
   // 交卷規則／答題設定
   $$('input[name=lockRule]').forEach(r => r.checked = r.value === (q && q.lock ? '1' : '0'));
   $('#setShuffleQ').checked = !!(q && q.shuffleQ); $('#setShuffleO').checked = !!(q && q.shuffleO); $('#setAnon').checked = !!(q && q.anon);
@@ -803,7 +818,9 @@ function openEditor(q, preset) {
   setImgPrev(q && q.image);
   $('#qmOpts').innerHTML = '';
   const key = q ? KEYS[q.id] || [] : [];
-  (q && q.options && q.options.length ? q.options : ['', '', '', '']).forEach((o, i) => addOpt(o, key.includes(i)));
+  (q && q.options && q.options.length ? q.options : ['', '', '', '']).forEach((o, i) => addOpt(o, key.includes(i), q && q.optImgs ? q.optImgs[i] : null));
+  $('#qmOther').checked = !!(q && q.other);
+  $('#qmLimit').checked = !!(q && q.limit); $('#qmLimitM').value = (q && q.limit && q.limit.m) || 'max'; $('#qmLimitN').value = (q && q.limit && q.limit.n) || 2;
   syncType();
   $('#qModal').classList.remove('hidden');
   $('#qmText').focus();
@@ -811,11 +828,15 @@ function openEditor(q, preset) {
 function setImgPrev(src) { $('#qmImgPrev').classList.toggle('hidden', !src); $('#qmImgDel').classList.toggle('hidden', !src); if (src) $('#qmImgPrev').src = src; }
 $('#qmImg').onchange = async e => { const f = e.target.files[0]; if (!f) return; qmImage = await resizeImage(f, 1200); setImgPrev(qmImage); };
 $('#qmImgDel').onclick = () => { qmImage = null; $('#qmImg').value = ''; setImgPrev(null); };
-function addOpt(v = '', ok = false) {
+function addOpt(v = '', ok = false, img = null) {
   const n = $('#qmOpts').children.length; if (n >= 10) return;
-  const d = document.createElement('div'); d.className = 'opt-row';
-  d.innerHTML = `<b style="width:18px">${LETTERS[n]}</b><input type="text" value="${esc(v)}"><input type="checkbox" ${ok ? 'checked' : ''} title="正確答案"><button class="ghost small">✕</button>`;
-  d.querySelector('button').onclick = () => { d.remove(); [...$('#qmOpts').children].forEach((x, i) => x.querySelector('b').textContent = LETTERS[i]); };
+  const d = document.createElement('div'); d.className = 'opt-row'; d._img = img || null;
+  d.innerHTML = `<b style="width:18px">${LETTERS[n]}</b><input type="text" value="${esc(v)}"><input type="checkbox" ${ok ? 'checked' : ''} title="正確答案"><label class="opt-imgbtn" title="選項圖片">🖼<input type="file" accept="image/*" hidden></label><img class="opt-thumb hidden" title="點一下移除圖片"><button class="ghost small opt-del">✕</button>`;
+  const th = d.querySelector('.opt-thumb'), showT = () => { th.classList.toggle('hidden', !d._img); if (d._img) th.src = d._img; };
+  d.querySelector('input[type=file]').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { d._img = await resizeImage(f, 600, 90000); showT(); } catch { toast('圖片讀取失敗'); } };
+  th.onclick = () => { if (confirm('移除這個選項的圖片？')) { d._img = null; showT(); } };
+  showT();
+  d.querySelector('.opt-del').onclick = () => { d.remove(); [...$('#qmOpts').children].forEach((x, i) => x.querySelector('b').textContent = LETTERS[i]); };
   $('#qmOpts').appendChild(d);
 }
 $('#qmAddOpt').onclick = () => addOpt();
@@ -823,14 +844,16 @@ $('#qmType').onchange = syncType;
 function syncType() {
   const t = $('#qmType').value;
   $('#qmOptsBox').classList.toggle('hidden', !['single', 'multi'].includes(t));
+  $('#photoBox').classList.toggle('hidden', t !== 'text');
+  $('#qmLimitRow').classList.toggle('hidden', t !== 'multi');
   $('#qzBox').classList.toggle('hidden', t !== 'quiz' && t !== 'survey');
   $('#qzBox').classList.toggle('survey-mode', t === 'survey');
   $('#qzLabel').textContent = t === 'survey' ? '題組題目（不計分）' : '考卷題目（單選／複選自動計分；問答題由老師評分）';
   $('#prBox').classList.toggle('hidden', t !== 'peer');
-  $('#setBox').classList.toggle('hidden', !['quiz', 'survey', 'peer'].includes(t));
+  $('#setBox').classList.toggle('hidden', false);
   $('#orderSet').classList.toggle('hidden', !['quiz', 'survey'].includes(t));
-  $('#anonWrap').classList.toggle('hidden', t !== 'survey');
-  $('#qmImgBox').classList.toggle('hidden', ['quiz', 'peer', 'survey'].includes(t));
+  $('#anonWrap').classList.toggle('hidden', ['quiz', 'peer'].includes(t));
+  $('#qmImgBox').classList.toggle('hidden', t === 'peer');
   $('#qmTextLabel').textContent = t === 'quiz' ? '考卷名稱／說明' : t === 'survey' ? '題組／問卷名稱（例如：期中回饋問卷）' : t === 'peer' ? '互評敘述（例如：期末報告互評，根據同學的表現評分）' : '題目';
 }
 function addQzItem(it = {}, correct = []) {
@@ -880,10 +903,18 @@ $('#qmCancel').onclick = () => $('#qModal').classList.add('hidden');
 $('#qmSave').onclick = async () => {
   const type = $('#qmType').value;
   const choice = ['single', 'multi'].includes(type);
-  const rows = choice ? [...$('#qmOpts').children].map(d => ({ t: d.querySelector('input[type=text]').value.trim().slice(0, 300), ok: d.querySelector('input[type=checkbox]').checked })).filter(r => r.t) : [];
+  const rows = choice ? [...$('#qmOpts').children].map(d => ({ t: d.querySelector('input[type=text]').value.trim().slice(0, 300), ok: d.querySelector('input[type=checkbox]').checked, img: d._img || null })).filter(r => r.t || r.img) : [];
   const data = { type, folder: $('#qmFolder').value.trim().slice(0, 100), title: $('#qmText').value.trim().slice(0, 2000), options: rows.map(r => r.t) };
   const correct = rows.map((r, i) => r.ok ? i : -1).filter(i => i >= 0);
-  if (qmImage !== undefined && type !== 'quiz' && type !== 'peer') data.image = qmImage;
+  if (qmImage !== undefined && type !== 'peer') data.image = qmImage;
+  if (choice) {
+    data.optImgs = rows.some(r => r.img) ? rows.map(r => r.img) : null;
+    data.other = $('#qmOther').checked;
+    const n = Math.max(1, Math.min(rows.length, Number($('#qmLimitN').value) || 1));
+    data.limit = type === 'multi' && $('#qmLimit').checked ? { m: $('#qmLimitM').value, n } : null;
+    if (JSON.stringify(data).length + (data.image || '').length > 950000) return toast('圖片太多或太大，請減少幾張');
+  }
+  if (type === 'text') data.photo = ($$('input[name=photoRule]').find(r => r.checked) || {}).value || 'opt';
   if (!data.title) return toast(type === 'quiz' ? '請輸入考卷名稱' : type === 'peer' ? '請輸入活動名稱' : '請輸入題目');
   if (choice && data.options.length < 2) return toast('至少兩個選項');
   let keyDoc = { correct };
@@ -903,9 +934,9 @@ $('#qmSave').onclick = async () => {
     }
     data.items = items; keyDoc = { correct: [], items: survey ? [] : kItems };
     data.shuffleQ = $('#setShuffleQ').checked; data.shuffleO = $('#setShuffleO').checked;
-    if (survey) data.anon = $('#setAnon').checked;
   }
-  if (['quiz', 'survey', 'peer'].includes(type)) data.lock = ($$('input[name=lockRule]').find(r => r.checked) || {}).value === '1';
+  data.lock = ($$('input[name=lockRule]').find(r => r.checked) || {}).value === '1';
+  data.anon = !['quiz', 'peer'].includes(type) && $('#setAnon').checked;
   if (type === 'peer') {
     const groups = lines($('#prGroups').value).map(x => x.slice(0, 40)).slice(0, 30);
     const rowsC = [...$('#prCritRows').children].map(d => ({ name: d.querySelector('.cr-name').value.trim().slice(0, 40), max: Number(d.querySelector('.cr-max').value) || 5, lo: d.querySelector('.cr-lo').value.trim().slice(0, 20), hi: d.querySelector('.cr-hi').value.trim().slice(0, 20) })).filter(c => c.name);

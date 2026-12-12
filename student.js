@@ -1,5 +1,5 @@
-import { renderWall } from './wall.js';
-import { fb, auth, db, configured, $, $$, esc, toast, fmtTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS } from './common.js';
+import { renderWall, wallSeen } from './wall.js';
+import { fb, auth, db, configured, $, $$, esc, toast, fmtTime, toDate, resizeImage, lightbox, barsHTML, notConfiguredHTML, TYPE_LABEL, LETTERS, optList, limitText } from './common.js';
 const { doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, where, serverTimestamp, writeBatch } = fb;
 
 if (!configured) { document.body.innerHTML = notConfiguredHTML(); throw new Error('not configured'); }
@@ -268,8 +268,29 @@ function openCourse(cid, data) {
   unsub.push(onSnapshot(mineQ('submissions'), s => { MYSUB = {}; s.docs.forEach(d => MYSUB[d.data().hid] = d.data()); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(mineQ('feedback'), s => { MYFB = {}; s.docs.forEach(d => MYFB[d.data().hid] = d.data()); render(); }, e => console.error(e)));
   WALL = { walls: [], posts: [], likes: [], cmts: [] }; wallUI = { open: new Set(), form: null }; discTab = 'disc';
-  [['walls', 'walls'], ['wposts', 'posts'], ['wlikes', 'likes'], ['wcomments', 'cmts']].forEach(([n, k]) =>
-    unsub.push(onSnapshot(c(n), s => { WALL[k] = s.docs.map(d => ({ id: d.id, ...d.data() })); if (pane === 'disc' && discTab === 'wall') render(); }, e => console.error(e))));
+  const wallRedraw = () => { if (pane === 'disc' && discTab === 'wall') render(); };
+  [['walls', 'walls'], ['wlikes', 'likes'], ['wcomments', 'cmts']].forEach(([n, k]) =>
+    unsub.push(onSnapshot(c(n), s => { WALL[k] = s.docs.map(d => ({ id: d.id, ...d.data() })); if (k === 'walls') syncWall(); else wallRedraw(); }, e => console.error(e))));
+  // 作品: only what I may see — my own, ⭐ featured, the teacher's, and columns that are open to the class right now
+  const WP = { mine: [], star: [], tch: [], col: {} }, colSubs = {};
+  const mergeWP = () => {
+    const m = new Map(), add = a => a.forEach(p => m.set(p.id, p));
+    add(WP.mine); add(WP.star); add(WP.tch);
+    WALL.walls.forEach(w => { if (wallSeen(w) && WP.col[w.id]) add(WP.col[w.id]); });
+    WALL.posts = [...m.values()]; wallRedraw();
+  };
+  const listen = (q, set) => onSnapshot(q, s => { set(s.docs.map(d => ({ id: d.id, ...d.data() }))); mergeWP(); }, e => { console.error(e); set([]); mergeWP(); });
+  const syncWall = () => {
+    const vis = new Set(WALL.walls.filter(w => wallSeen(w)).map(w => w.id));
+    Object.keys(colSubs).forEach(id => { if (!vis.has(id)) { colSubs[id](); delete colSubs[id]; delete WP.col[id]; } });
+    vis.forEach(id => { if (!colSubs[id]) colSubs[id] = listen(query(c('wposts'), where('wid', '==', id)), a => WP.col[id] = a); });
+    mergeWP();
+  };
+  unsub.push(listen(mineQ('wposts'), a => WP.mine = a));
+  unsub.push(listen(query(c('wposts'), where('featured', '==', true)), a => WP.star = a));
+  unsub.push(listen(query(c('wposts'), where('teacher', '==', true)), a => WP.tch = a));
+  const wallTick = setInterval(syncWall, 20000);
+  unsub.push(() => { clearInterval(wallTick); Object.values(colSubs).forEach(f => f()); });
   unsub.push(onSnapshot(c('topics'), s => { TOPS = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); render(); }, e => console.error(e)));
   unsub.push(onSnapshot(c('posts'), s => { POSTS = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.at) || Date.now()) - (toDate(b.at) || Date.now())); if (pane === 'disc') render(); }, e => console.error(e)));
   unsub.push(onSnapshot(doc(db, 'courses', cid, 'pubstats', uid), d => { PUB = d.exists() ? d.data() : null; if (pane === 'ann') render(); }, () => {}));
@@ -319,7 +340,7 @@ function qCard(q) {
   const chip = a ? '<span class="chip done">已作答</span>' : `<span class="chip">${live ? '未作答' : '未作答（已結束）'}</span>`;
   const extra = q.showResult ? '<span class="chip res">已公布結果</span>' : '';
   return `<div class="qcard" data-q="${q.id}">
-    <div class="row"><b>${TYPE_LABEL[q.type]}</b><div class="spacer"></div><span class="small muted">${live ? (q.lock && a ? '已交卷' : '此題開放修改答案') : '已結束'}</span></div>
+    <div class="row"><b>${TYPE_LABEL[q.type]}</b><div class="spacer"></div><span class="small muted">${live ? (q.lock ? (a ? '已交卷' : '交卷一次就不能改答案') : '此題開放修改答案') : '已結束'}</span></div>
     <div class="qc-title">${esc(q.title)}</div>
     <div class="qc-foot">${chip}${extra}</div></div>`;
 }
@@ -453,42 +474,60 @@ function renderDetail() {
   if (draftFor !== key) { draftFor = key; draft = initDraft(q, mine); }
   if (q.type === 'quiz' || q.type === 'survey') return renderQuiz(q, live, mine);
   if (q.type === 'peer') return renderPeer(q, live, mine);
-  let h = `<div class="card"><div class="row" style="gap:6px;margin-bottom:8px">${live ? '<span class="pill live">● 作答中</span>' : '<span class="pill closed">已結束</span>'}<span class="pill">${TYPE_LABEL[q.type]}</span></div>
+  const can = live && !(q.lock && mine);
+  let h = `<div class="card"><div class="row" style="gap:6px;margin-bottom:8px">${live ? '<span class="pill live">● 作答中</span>' : '<span class="pill closed">已結束</span>'}<span class="pill">${TYPE_LABEL[q.type]}</span>${q.anon ? '<span class="pill">🙈 匿名</span>' : ''}</div>
     <h2 style="white-space:pre-wrap;font-size:20px">${esc(q.title)}</h2>${q.image ? `<img class="qimg" src="${q.image}" data-lb>` : ''}`;
   if (q.type === 'single' || q.type === 'multi') {
-    h += q.options.map((o, i) => {
+    if (q.type === 'multi' && can) h += `<p class="small muted" style="margin:0 0 6px">${limitText(q) || '可以選多個'}</p>`;
+    const K = q.options.length;
+    h += optList(q).map((o, i) => {
       const on = draft.choice.includes(i);
-      const ok = q.showResult && (q.correct || []).includes(i);
-      return `<button class="choice ${on ? 'on' : ''} ${ok ? 'correct' : ''}" data-i="${i}" ${live ? '' : 'disabled'}><b>${LETTERS[i]}.</b> ${esc(o)} ${ok ? '<span style="color:var(--ok);float:right">✓</span>' : ''}</button>`;
+      const ok = q.showResult && (q.correct || []).includes(i), img = (q.optImgs || [])[i];
+      return `<button class="choice ${on ? 'on' : ''} ${ok ? 'correct' : ''}" data-i="${i}" ${can ? '' : 'disabled'}><b>${LETTERS[i]}.</b> ${esc(o)} ${ok ? '<span style="color:var(--ok);float:right">✓</span>' : ''}${img ? `<img class="opt-img" src="${img}">` : ''}</button>` +
+        (i === K && on ? `<input id="otherText" maxlength="300" placeholder="請填寫「其他」的內容" value="${esc(draft.text)}" ${can ? '' : 'disabled'}>` : '');
     }).join('');
-    if (q.type === 'multi' && live) h += '<p class="small muted">可複選</p>';
+  } else if (q.type === 'text' && (q.photo || 'no') !== 'no') {
+    // 問答題 with a photo: type and/or upload a picture
+    const must = q.photo === 'must', prev = draft.image === false ? null : draft.image || (mine && mine.image);
+    h += `<textarea id="ansText" rows="4" placeholder="${must ? '補充說明（選填）' : '輸入你的答案'}" ${can ? '' : 'disabled'}>${esc(draft.text)}</textarea>
+      ${can ? `<label class="choice photo-btn">📷 ${prev ? '換一張圖片' : must ? '拍照或選擇圖片（必填）' : '加圖片（選填）'}<input type="file" accept="image/*" id="ansImg" class="hidden"></label>` : ''}
+      ${prev ? `<img class="preview" src="${prev}" data-lb>${can && !must ? '<a href="#" class="small muted" id="ansImgDel">移除圖片</a>' : ''}` : ''}`;
   } else if (q.type === 'text') {
-    h += `<textarea id="ansText" rows="5" placeholder="輸入你的答案" ${live ? '' : 'disabled'}>${esc(draft.text)}</textarea>`;
+    h += `<textarea id="ansText" rows="5" placeholder="輸入你的答案" ${can ? '' : 'disabled'}>${esc(draft.text)}</textarea>`;
   } else if (q.type === 'image') {
     const prev = draft.image || (mine && mine.image);
-    h += `${live ? `<label class="choice" style="text-align:center;cursor:pointer">📷 拍照或選擇圖片<input type="file" accept="image/*" id="ansImg" class="hidden"></label>` : ''}
+    h += `${can ? `<label class="choice" style="text-align:center;cursor:pointer">📷 拍照或選擇圖片<input type="file" accept="image/*" id="ansImg" class="hidden"></label>` : ''}
       ${prev ? `<img class="preview" src="${prev}" data-lb>` : ''}
-      ${live || draft.text ? `<textarea id="ansText" rows="2" placeholder="補充說明（選填）" ${live ? '' : 'disabled'}>${esc(draft.text)}</textarea>` : ''}`;
+      ${can || draft.text ? `<textarea id="ansText" rows="2" placeholder="補充說明（選填）" ${can ? '' : 'disabled'}>${esc(draft.text)}</textarea>` : ''}`;
   }
-  if (live) h += `<button class="primary" id="submitBtn" style="width:100%;padding:13px;margin-top:12px;font-size:16px">${mine ? '更新答案' : '送出'}</button>`;
-  if (mine) h += `<p class="small muted" style="text-align:center;margin-top:8px">✓ 已於 ${fmtTime(mine.at) || '剛剛'} 送出${live ? '，結束前都可以修改' : ''}</p>`;
+  if (can) h += `<button class="primary" id="submitBtn" style="width:100%;padding:13px;margin-top:12px;font-size:16px">${mine ? '更新答案' : q.lock ? '交卷' : '送出'}</button>`;
+  if (can && !mine && q.lock) h += '<p class="small" style="text-align:center;color:var(--warn);margin-top:6px">⚠️ 交卷一次就不能改答案</p>';
+  if (mine) h += `<p class="small muted" style="text-align:center;margin-top:8px">✓ 已於 ${fmtTime(mine.at) || '剛剛'} ${q.lock ? '交卷（不能修改）' : '送出'}${can ? '，結束前都可以修改' : ''}</p>`;
   else if (!live) h += '<p class="small muted" style="text-align:center">你沒有作答這一題</p>';
   h += '</div>';
   if (q.showResult && q.stats && (q.options || []).length) {
-    h += `<div class="card"><h3>全班結果（${q.stats.total} 人）</h3>${barsHTML(q.options, q.stats.counts, q.stats.total, q.correct, true)}</div>`;
+    h += `<div class="card"><h3>全班結果（${q.stats.total} 人）</h3>${barsHTML(optList(q), q.stats.counts, q.stats.total, q.correct, true)}</div>`;
   }
   $('#pane').innerHTML = h;
   $$('#pane .choice[data-i]').forEach(b => b.onclick = () => {
+    if (!can) return;
     const i = Number(b.dataset.i);
     if (q.type === 'single') draft.choice = [i];
-    else draft.choice = draft.choice.includes(i) ? draft.choice.filter(x => x !== i) : [...draft.choice, i].sort();
+    else if (draft.choice.includes(i)) draft.choice = draft.choice.filter(x => x !== i);
+    else {
+      const L = q.limit, cap = L && (L.m === 'max' || L.m === 'eq') ? L.n : 99;
+      if (draft.choice.length >= cap) return toast(`最多選 ${cap} 項`);
+      draft.choice = [...draft.choice, i].sort((a, b) => a - b);
+    }
     renderDetail();
   });
   const ta = $('#ansText'); if (ta) ta.oninput = () => draft.text = ta.value;
+  const ot = $('#otherText'); if (ot) { ot.oninput = () => draft.text = ot.value; ot.onclick = e => e.stopPropagation(); }
   const fi = $('#ansImg'); if (fi) fi.onchange = async () => {
     const f = fi.files[0]; if (!f) return;
     try { draft.image = await resizeImage(f); renderDetail(); } catch (e) { toast(e.message); }
   };
+  const idel = $('#ansImgDel'); if (idel) idel.onclick = e => { e.preventDefault(); draft.image = false; renderDetail(); };
   $$('#pane img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
   const sb = $('#submitBtn'); if (sb) sb.onclick = () => submit(q, sb);
 }
@@ -501,7 +540,7 @@ function initDraft(q, mine) {
 const sameSet = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
 function headCard(q, live) {
   return `<div class="card"><div class="row" style="gap:6px;margin-bottom:8px">${live ? '<span class="pill live">● 作答中</span>' : '<span class="pill closed">已結束</span>'}<span class="pill">${TYPE_LABEL[q.type]}</span></div>
-    <h2 style="white-space:pre-wrap;font-size:20px">${esc(q.title)}</h2>`;
+    <h2 style="white-space:pre-wrap;font-size:20px">${esc(q.title)}</h2>${q.image ? `<img class="qimg" src="${q.image}" data-lb>` : ''}`;
 }
 // seeded shuffle so each student always sees the same (random) order
 function seeded(str) { let h = 2166136261; for (const ch of str) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return () => { h += 0x6D2B79F5; let t = h; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -558,6 +597,7 @@ function renderQuiz(q, live, mine) {
       ${q.stats ? `<p class="small muted">全班 ${q.stats.total} 人作答 · 平均 ${q.stats.avg} · 最高 ${q.stats.max}</p>` : ''}</div>`;
   }
   $('#pane').innerHTML = h;
+  $$('#pane img.qimg[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
   $$('#pane .choice[data-qi]').forEach(b => b.onclick = () => {
     const i = Number(b.dataset.qi), j = Number(b.dataset.j), it = items[i], my = draft.items[i];
     my.choice = it.type === 'single' ? [j] : (my.choice.includes(j) ? my.choice.filter(x => x !== j) : [...my.choice, j].sort());
@@ -683,11 +723,22 @@ async function submit(q, sb) {
     if (partial && !confirm(`有 ${partial} 組還沒評完，未評完的組不會送出。確定送出？`)) return;
     if (q.lock && !confirm('交卷後就不能修改，確定送出？')) return;
   } else if (q.type === 'single' || q.type === 'multi') {
-    a.choice = draft.choice.filter(i => i >= 0 && i < q.options.length);
+    const K = q.options.length;
+    a.choice = draft.choice.filter(i => i >= 0 && (i < K || (q.other && i === K)));
     if (!a.choice.length) return toast('請選擇答案');
+    const L = q.type === 'multi' && q.limit;
+    if (L && L.m === 'min' && a.choice.length < L.n) return toast(`至少要選 ${L.n} 項`);
+    if (L && L.m === 'eq' && a.choice.length !== L.n) return toast(`要剛好選 ${L.n} 項`);
+    if (a.choice.includes(K)) { a.text = draft.text.trim().slice(0, 300); if (!a.text) return toast('請填寫「其他」的內容'); }
+    if (q.lock && !confirm('交卷後就不能修改，確定交卷？')) return;
   } else if (q.type === 'text') {
     a.text = draft.text.trim().slice(0, 5000);
-    if (!a.text) return toast('請輸入答案');
+    if ((q.photo || 'no') !== 'no') {
+      a.image = draft.image === false ? null : draft.image || (prev && prev.image) || null;
+      if (q.photo === 'must' && !a.image) return toast('請上傳圖片');
+      if (!a.text && !a.image) return toast('請輸入答案或上傳圖片');
+    } else if (!a.text) return toast('請輸入答案');
+    if (q.lock && !confirm('交卷後就不能修改，確定交卷？')) return;
   } else {
     a.text = draft.text.trim().slice(0, 2000);
     a.image = draft.image || (prev && prev.image) || null;

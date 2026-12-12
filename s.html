@@ -21,13 +21,15 @@
   <div id="vLogin" class="login-wrap hidden">
   <div class="card login-card">
     <h2>學生登入</h2>
-    <p>請用 Google 帳號登入（學校或個人 Gmail 皆可）。之後換手機、登出再登入，課程都會保留。</p>
+    <p class="login-tip">用 Google 帳號登入<br>學校信箱或個人 Gmail 都可以</p>
+    <ul class="login-notes"><li>換手機、重登入，課程都在</li><li><b>整學期請用同一個帳號</b></li></ul>
     <div id="lInApp" class="hidden inapp-box">⚠️ 你正在 App 內建的瀏覽器（LINE／FB／IG）裡，Google 不允許在這裡登入。<br>請點右上角 <b>⋯</b> →「<b>用瀏覽器開啟</b>」（Chrome 或 Safari），或複製網址貼到瀏覽器。
       <button class="ghost small" id="lCopy" style="margin-top:8px">複製網址</button></div>
     <button class="primary g-btn" id="gLogin"><span class="g-ic">G</span> 使用 Google 帳號登入</button>
     <p class="small" style="color:var(--warn)" id="lErr"></p>
     <p class="login-switch">我是老師 → <a href="./">教師入口</a></p>
   </div>
+  <p class="credit">Developed by Yvonne Chang, CNU</p>
   </div>
 
   <div id="vProfile" class="card hidden">

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#2b87d1">
+<title>YUVIO 作品牆</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="tch pubwall">
+<div class="top">
+  <div class="logo">YU<span>VIO</span></div>
+  <div class="ctitle" id="pwTitle">作品牆</div>
+  <div class="spacer"></div>
+  <button class="primary" id="pwShow">▶ 投影播放</button>
+</div>
+<main class="pw-main">
+  <div id="pwBoard"><p class="muted" style="text-align:center;margin-top:40px">載入中…</p></div>
+  <p class="credit">Developed by Yvonne Chang, CNU</p>
+</main>
+<div id="lightbox" class="modal lightbox hidden"><img></div>
+<script src="config.js"></script>
+<script type="module">
+// Public, read-only 作品牆 page. Shows only columns the teacher turned on with 🔗 公開分享連結.
+import { fb, db, $, toast } from './common.js';
+import { renderPublic, slideshow, pubTitle } from './wall.js';
+const { collection, query, where, onSnapshot } = fb;
+const P = new URLSearchParams(location.search), cid = P.get('c'), only = P.get('w');
+const S = { walls: [], posts: {}, subs: {} };
+const draw = () => {
+  const walls = S.walls.filter(w => !only || w.id === only), posts = walls.flatMap(w => S.posts[w.id] || []);
+  const name = (walls[0] && walls[0].courseName) || '';
+  $('#pwTitle').textContent = name ? `${name}・作品牆` : '作品牆';
+  document.title = (only && walls[0] ? walls[0].title + '・' : '') + 'YUVIO 作品牆';
+  renderPublic($('#pwBoard'), { walls, posts });
+  $('#pwShow').classList.toggle('hidden', !posts.length);
+  $('#pwShow').onclick = () => slideshow({ walls, posts, likes: [], cmts: [], public: true, titleOf: p => pubTitle(p, walls.find(w => w.id === p.wid)) });
+};
+if (!cid) { $('#pwBoard').innerHTML = '<p class="muted" style="text-align:center">連結不完整</p>'; }
+else {
+  const col = n => collection(db, 'courses', cid, n);
+  onSnapshot(query(col('walls'), where('pub', '==', true)), s => {
+    S.walls = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    const ids = new Set(S.walls.map(w => w.id));
+    Object.keys(S.subs).forEach(id => { if (!ids.has(id) || S.subs[id].star !== !!S.walls.find(w => w.id === id).pubStar) { S.subs[id].off(); delete S.subs[id]; delete S.posts[id]; } });
+    S.walls.forEach(w => {
+      if (S.subs[w.id] || (only && w.id !== only)) return;
+      const q = w.pubStar ? query(col('wposts'), where('wid', '==', w.id), where('featured', '==', true)) : query(col('wposts'), where('wid', '==', w.id));
+      S.subs[w.id] = { star: !!w.pubStar, off: onSnapshot(q, s2 => { S.posts[w.id] = s2.docs.map(d => ({ id: d.id, ...d.data() })); draw(); }, e => { console.error(e); S.posts[w.id] = []; draw(); }) };
+    });
+    draw();
+  }, e => { console.error(e); renderPublic($('#pwBoard'), { walls: [], posts: [] }); });
+}
+</script>
+</body>
+</html>

@@ -14,8 +14,11 @@ export { fb };
 export const $ = s => document.querySelector(s);
 export const $$ = s => [...document.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const TYPE_LABEL = { single: '單選題', multi: '複選題', text: '簡答題', image: '拍照上傳', quiz: '計分考卷', peer: '同儕互評', survey: '題組／問卷' };
+export const TYPE_LABEL = { single: '單選題', multi: '多選題', text: '問答題', image: '問答題', quiz: '計分考卷', peer: '同儕互評', survey: '題組／問卷' };
 export const LETTERS = 'ABCDEFGHIJ';
+// options shown to students: the teacher's options, plus 「其他」 when it is on (its index = options.length)
+export const optList = q => (q.other ? [...(q.options || []), '其他'] : [...(q.options || [])]);
+export const limitText = q => { const L = q.type === 'multi' && q.limit; return L ? `請選擇${{ max: '至多', min: '至少', eq: '剛好' }[L.m]} ${L.n} 項` : ''; };
 
 export function toast(msg, ms = 2400) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
