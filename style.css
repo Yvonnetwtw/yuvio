@@ -196,3 +196,94 @@ label.inline input{width:auto}
 .quick-btn{border-color:#d97706!important;color:#b45309}
 .xf-q{display:flex;gap:8px;align-items:flex-start;padding:6px 4px;border-bottom:1px solid var(--line)}
 .xf-q input{width:auto;margin-top:4px}
+
+/* student course header */
+.ctitle{font-weight:700;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+body.in-course #logo{display:none}
+/* discussion */
+.switch{position:relative;display:inline-block;width:46px;height:26px}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#ccc;border-radius:26px;transition:.2s;cursor:pointer}
+.switch span::before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+span{background:#86c75a}
+.switch input:checked+span::before{transform:translateX(20px)}
+.post{border-bottom:1px solid var(--line);padding:10px 2px}
+.post:last-child{border-bottom:none}
+.post .who{font-size:13px;color:var(--muted)}
+.post.teacher .who b{color:var(--brand)}
+.post .txt{white-space:pre-wrap;word-break:break-word;margin-top:3px}
+.topic-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:10px;cursor:pointer}
+.info-grid{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px}
+.info-grid .k{color:var(--muted)}
+
+/* sub tabs */
+.subtabs{display:flex;gap:6px;margin:-4px 0 12px}
+.subtabs button{border-radius:99px;padding:5px 16px;font-size:14px}
+.subtabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+/* groups */
+.gboard{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.gcol{border:1px solid var(--line);border-radius:10px;padding:10px;background:#fcfcfb}
+.gcol h4{margin:0 0 6px;cursor:pointer}
+.gmem{display:flex;justify-content:space-between;align-items:center;font-size:14px;padding:3px 0;border-bottom:1px dashed #eee}
+.gmem select{width:auto;padding:2px 4px;font-size:12px}
+/* homework */
+.hw-sub{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fff}
+.hw-imgs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.hw-imgs img{height:90px;border-radius:6px;cursor:zoom-in}
+.chip.late{background:#fef3c7;color:#b45309;border-color:#fde68a}
+.stat-table td,.stat-table th{text-align:center;white-space:nowrap}
+.stat-table td:nth-child(-n+2),.stat-table th:nth-child(-n+2){text-align:left}
+.clickable{cursor:pointer;color:var(--brand);text-decoration:underline}
+
+/* student v3: Zuvio-style pieces */
+.empty{text-align:center;padding:60px 16px 30px}
+.empty-ic{font-size:64px;line-height:1;margin-bottom:12px;opacity:.85}
+.empty h3{margin-bottom:6px}
+.fab{position:fixed;right:18px;bottom:84px;width:54px;height:54px;border-radius:50%;border:none;background:#6fdcab;color:#fff;font-size:26px;box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:9}
+.fab-plus{position:fixed;right:18px;bottom:84px;width:54px;height:54px;border-radius:50%;font-size:28px;padding:0;box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:9}
+.stabs{display:flex;background:#fff;border-bottom:1px solid var(--line);margin:-16px -16px 14px;position:sticky;top:57px;z-index:4}
+.stabs button{flex:1;border:none;border-radius:0;background:none;padding:13px 4px;font-size:16px;color:var(--muted);border-bottom:3px solid transparent;position:relative}
+.stabs button.on{color:var(--ink);border-bottom-color:#6fdcab;font-weight:600}
+.stabs .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e05252;margin-left:4px;vertical-align:top}
+.folder-row{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:8px;cursor:pointer}
+.folder-row .f-ic{font-size:22px}
+.rc-row{display:flex;gap:14px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.rc-row:last-child{border-bottom:none}
+.rc-row.bad{color:#e05252}
+.rc-ok,.rc-no,.rc-late,.rc-leave{font-weight:800;font-size:18px;width:22px;text-align:center}
+.rc-ok{color:var(--ok)}.rc-no{color:#e05252}.rc-late{color:#b45309}.rc-leave{color:var(--brand)}
+.ann-card .avatar{width:40px;height:40px;border-radius:50%;border:1.5px solid #555;display:flex;align-items:center;justify-content:center;font-size:20px}
+.new-tag{color:#e05252;font-weight:600;font-size:13px}
+.ann-body{white-space:pre-wrap;word-break:break-word;margin-top:4px}
+.info-list>div{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px solid var(--line)}
+.info-list>div:last-child{border-bottom:none}
+.info-list span,.stat-grid span{font-size:13px;color:var(--muted)}
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0}
+.stat-grid>div{padding:12px 14px;display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
+.stat-grid>div:nth-last-child(-n+3){border-bottom:none}
+.stat-grid b{font-size:18px}
+
+/* teacher v3 */
+.rc-modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rc-modes button{display:flex;flex-direction:column;align-items:center;padding:10px 6px;font-weight:600}
+.rc-modes button span{font-size:11px;font-weight:400;opacity:.8}
+.gpanels{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:900px){.gpanels{grid-template-columns:1fr}}
+.gun{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;max-height:60vh;overflow:auto}
+.gun label{display:flex;gap:6px;align-items:center;margin:0;color:var(--ink);font-size:14px;padding:3px 0}
+.gun input{width:auto}
+.gbox{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+.gbox .gh{display:flex;align-items:center;gap:6px;font-weight:600}
+.gbox .gm{display:flex;justify-content:space-between;font-size:14px;padding:2px 0}
+.stat-cards{display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin:14px 0 6px}
+.stat-cards button{display:flex;flex-direction:column;align-items:center;gap:6px;width:130px;padding:16px 8px;border-radius:12px;font-size:14px}
+.stat-cards button span{font-size:40px;line-height:1}
+.stat-cards button.on{border-color:var(--brand);background:var(--brand-2)}
+.mk-btns{display:flex;gap:4px}
+.mk-btns button{padding:3px 9px;font-size:13px}
+.mk-btns button.on.s1{background:var(--ok);color:#fff;border-color:var(--ok)}
+.mk-btns button.on.s2{background:#d97706;color:#fff;border-color:#d97706}
+.mk-btns button.on.s3{background:var(--brand);color:#fff;border-color:var(--brand)}
+.mk-btns button.on.s4{background:var(--warn);color:#fff;border-color:var(--warn)}
+
+body.in-course .toast{bottom:86px}

@@ -45,11 +45,13 @@
     <span class="small muted" style="margin-left:10px"><b id="joinedN">0</b> 位學生已加入</span>
   </div>
   <div class="tabs">
-    <button data-tab="q" class="on">互動題目</button>
-    <button data-tab="r">點名</button>
-    <button data-tab="a">公告／作業</button>
-    <button data-tab="s">學生</button>
-    <button data-tab="x">匯出與設定</button>
+    <button data-tab="a" class="on">公告／作業</button>
+    <button data-tab="q">課程題庫</button>
+    <button data-tab="d">學生討論區</button>
+    <button data-tab="r">點名／簽到</button>
+    <button data-tab="s">修課／分組名單</button>
+    <button data-tab="t">統計資料下載</button>
+    <button data-tab="x">課程設定</button>
   </div>
 
   <!-- Questions tab -->
@@ -107,20 +109,44 @@
     <div class="layout">
       <div>
         <div class="card" style="margin-bottom:12px">
-          <h3>開始點名</h3>
-          <p class="muted small" style="margin:6px 0">按下後會出現 4 位數簽到碼，投影給學生，學生在手機「點名簽到」輸入。</p>
-          <div class="row small" style="gap:6px">超過 <input id="rcLate" type="number" min="0" max="180" value="10" style="width:64px"> 分鐘簽到算「遲到」</div>
-          <button class="primary" id="rcStart" style="width:100%;margin-top:10px;padding:10px">＋ 開始點名</button>
+          <h3>點名簽到</h3>
+          <p class="muted small" style="margin:4px 0 8px">選擇一種方式進行：</p>
+          <div class="rc-modes">
+            <button class="primary" id="rcStart">⚡ 快速簽到<span>4 位數簽到碼</span></button>
+            <button id="rcGps">📍 GPS簽到<span>學生需在範圍內</span></button>
+            <button id="rcManual">✍️ 教師手動點名<span>不用手機，老師勾選</span></button>
+            <button id="rcDl">⬇ 下載數據<span>出缺席 CSV</span></button>
+          </div>
+          <div class="row small wrap" style="gap:6px;margin-top:10px">超過 <input id="rcLate" type="number" min="0" max="180" value="10" style="width:60px"> 分鐘算「遲到」
+            <span style="margin-left:6px">GPS 範圍</span><select id="rcRadius" style="width:auto"><option>50</option><option selected>100</option><option>200</option><option>500</option></select> 公尺</div>
         </div>
-        <div class="row" style="margin:4px 2px 6px"><b class="small muted">點名紀錄</b><div class="spacer"></div><button class="small" id="rcSummaryBtn">出席統計</button></div>
+        <div class="row" style="margin:4px 2px 6px"><b class="small muted" id="rcCount">出席紀錄表</b><div class="spacer"></div><button class="small" id="rcSummaryBtn">出席統計</button></div>
         <div id="rcList" class="qlist"></div>
       </div>
       <div id="rcMain"><div class="card muted">左側按「＋ 開始點名」，或點選一次點名紀錄。</div></div>
     </div>
   </div>
 
-  <div id="tab-a" class="hidden">
+  <!-- Discussion tab -->
+  <div id="tab-d" class="hidden">
     <div class="layout">
+      <div>
+        <div class="card" style="margin-bottom:12px">
+          <div class="row"><h3>討論區</h3><div class="spacer"></div><label class="switch"><input type="checkbox" id="discOn"><span></span></label></div>
+          <p class="small muted" id="discOnTxt" style="margin:4px 0 10px"></p>
+          <label>新增討論主題</label><input id="dTitle" placeholder="例：這週的作品心得">
+          <label>說明（選填）</label><textarea id="dBody" rows="3"></textarea>
+          <button class="primary" id="dPost" style="width:100%;margin-top:10px">＋ 新增討論</button>
+        </div>
+        <div id="dList" class="qlist"></div>
+      </div>
+      <div id="dMain"><div class="card muted">左側新增討論主題，或點選一個主題查看同學的回覆。</div></div>
+    </div>
+  </div>
+
+  <div id="tab-a" class="hidden">
+    <div class="subtabs"><button data-sub="ann" class="on">公告</button><button data-sub="hw">作業</button></div>
+    <div id="sub-ann" class="layout">
       <div class="card">
         <h3>發布公告</h3>
         <label>標題</label><input id="aTitle">
@@ -129,20 +155,89 @@
       </div>
       <div id="aList"></div>
     </div>
+    <div id="sub-hw" class="layout hidden">
+      <div>
+        <div class="card" style="margin-bottom:12px">
+          <h3 id="hwFormTitle">＋ 新增作業</h3>
+          <label>作業名稱</label><input id="hwTitle" placeholder="例：連載故事_Story Start">
+          <label>說明</label><textarea id="hwBody" rows="4" placeholder="作業要求、繳交格式…"></textarea>
+          <div class="row">
+            <div style="flex:1"><label>截止時間</label><input id="hwDue" type="datetime-local"></div>
+            <div style="width:90px"><label>滿分</label><input id="hwMax" type="number" min="0" max="1000" value="100"></div>
+          </div>
+          <label>學生可以繳交</label>
+          <div class="row wrap small" style="gap:14px">
+            <label class="inline"><input type="checkbox" id="hwText" checked> 文字</label>
+            <label class="inline"><input type="checkbox" id="hwImg" checked> 照片（最多 3 張）</label>
+            <label class="inline"><input type="checkbox" id="hwLink" checked> 連結（雲端、YouTube…）</label>
+          </div>
+          <label class="inline"><input type="checkbox" id="hwLate"> 截止後仍可繳交（標示「遲交」）</label>
+          <div class="row" style="margin-top:10px"><button class="ghost hidden" id="hwCancelEdit">取消編輯</button><div class="spacer"></div><button class="primary" id="hwSave">發布作業</button></div>
+        </div>
+        <div id="hwList" class="qlist"></div>
+      </div>
+      <div id="hwMain"><div class="card muted">左側新增作業，或點選一份作業查看繳交狀況與評分。</div></div>
+    </div>
   </div>
 
   <!-- Students tab -->
-  <div id="tab-s" class="hidden"><div class="card"><div class="row" style="margin-bottom:8px"><span class="muted small">學生第一次掃 QR 加入後就會出現在這裡。</span><div class="spacer"></div><button id="loadCounts" class="small">計算作答題數</button></div><div id="sTable"></div></div></div>
+  <div id="tab-s" class="hidden">
+    <div class="subtabs"><button data-sub="roster" class="on">修課名單</button><button data-sub="groups">分組名單</button></div>
+    <div id="sub-roster" class="card">
+      <div class="row wrap" style="gap:8px;margin-bottom:8px">
+        <button class="primary small" id="addStu">＋ 加選</button>
+        <span class="small muted">排序</span><select id="stuSort" style="width:auto"><option value="sid">依學號</option><option value="name">依姓名</option><option value="join">依加入時間</option></select>
+        <input id="stuSearch" placeholder="搜尋學號或姓名" style="width:180px">
+        <div class="spacer"></div><button id="loadCounts" class="small">計算作答題數</button><button class="small" id="stuCsv">下載名單</button>
+      </div>
+      <p class="small muted">學生掃 QR 加入後會自動出現；也可以先「加選」貼上名單（還沒加入的顯示「尚未加入」）。點姓名看個人狀況。</p>
+      <div id="sTable"></div>
+    </div>
+    <div id="sub-groups" class="hidden">
+      <div class="row wrap" style="gap:8px;margin-bottom:10px">
+        <button id="gNew">加入新組別</button><button id="gRandom">自動分組</button><button class="danger small" id="gClear">清除分組</button>
+        <div class="spacer"></div><button id="gCsv">⬇ 下載名單</button>
+      </div>
+      <div class="row wrap" style="gap:14px;margin-bottom:10px"><span class="muted">全班人數：<b id="gTotal">0</b></span><span class="muted">已選人數：<b id="gSel">0</b></span><div class="spacer"></div><input id="gSearch" placeholder="搜尋" style="width:200px"></div>
+      <div class="gpanels">
+        <div class="card"><h3 style="text-align:center">未分組名單</h3>
+          <div class="row small" style="gap:12px;margin:8px 0;border-bottom:1px solid var(--line);padding-bottom:6px"><a href="#" id="gAll">全選</a><a href="#" id="gNone">全不選</a></div>
+          <div id="gUn" class="gun"></div></div>
+        <div class="card"><h3 style="text-align:center">已分組名單</h3><div id="gBoard"></div></div>
+      </div>
+      <p class="small muted">勾選左邊的學生 → 「加入新組別」建立一組，或按某一組的「＋ 加入已勾選」。「同儕互評」可以直接使用這份名單。</p>
+    </div>
+  </div>
+
+  <!-- 統計資料下載 tab -->
+  <div id="tab-t" class="hidden">
+    <div class="card" style="text-align:center">
+      <p class="muted">請先選擇檢視統計類型</p>
+      <div class="stat-cards">
+        <button data-stat="person"><span>🧑‍🎓</span>個人作答狀況</button>
+        <button data-stat="course"><span>📊</span>課程作答狀況</button>
+        <button data-stat="attend"><span>📋</span>出缺席紀錄</button>
+        <button data-stat="feedback"><span>💬</span>學生回饋紀錄</button>
+        <button data-stat="total"><span>🧮</span>學期總表</button>
+      </div>
+      <div class="row wrap" style="justify-content:center;gap:8px;margin-top:10px">
+        <button class="small" id="pubStats">📤 更新學生端「課程相關」排名</button>
+        <span class="small muted" id="pubInfo"></span>
+      </div>
+    </div>
+    <div id="statBox" style="margin-top:12px"></div>
+  </div>
 
   <!-- Export tab -->
   <div id="tab-x" class="hidden">
     <div class="card" style="max-width:640px">
-      <h3>匯出</h3>
+      <h3>匯出／備份</h3>
       <p class="muted small">CSV 可以用 Excel 開啟（每一列是一筆學生作答）。JSON 是完整備份（含照片）。</p>
       <div class="row"><button id="expCsv">下載 CSV</button><button id="expJson">下載 JSON</button><button id="expRc">下載點名紀錄 CSV</button></div>
       <h3 style="margin-top:22px">課程設定</h3>
       <label>課程名稱</label><input id="sName">
       <label>學期</label><input id="sSem">
+      <div class="row"><div style="flex:1"><label>教師（學生端顯示）</label><input id="sTeacher"></div><div style="flex:1"><label>助教（選填）</label><input id="sTa" placeholder="未設置"></div></div>
       <div class="row" style="margin-top:12px"><button class="primary" id="saveCourse">儲存</button><div class="spacer"></div><button class="danger" id="delCourse">刪除課程</button></div>
     </div>
   </div>
@@ -177,6 +272,24 @@
     <div id="xfQs" class="hidden" style="margin-top:10px;max-height:48vh;overflow:auto"></div>
     <p class="small muted" id="xfHint"></p>
     <div class="row" style="margin-top:12px"><div class="spacer"></div><button id="xfCancel">取消</button><button class="primary" id="xfGo">複製</button></div>
+  </div>
+</div>
+
+<!-- 加選 -->
+<div id="addModal" class="modal hidden">
+  <div class="card" style="width:min(560px,100%)">
+    <div class="row"><h3>加選學生</h3><div class="spacer"></div><button class="ghost" id="addClose">✕</button></div>
+    <p class="small muted">一行一位：<b>學號 姓名</b>（可以直接從 Excel 複製兩欄貼上）。</p>
+    <textarea id="addText" rows="10" placeholder="B11234001 王小明&#10;B11234002 陳小華"></textarea>
+    <div class="row" style="margin-top:10px"><span class="small muted" id="addInfo"></span><div class="spacer"></div><button class="primary" id="addGo">加入名單</button></div>
+  </div>
+</div>
+
+<!-- 個人狀況 -->
+<div id="stuModal" class="modal hidden">
+  <div class="card" style="width:min(860px,100%)">
+    <div class="row"><h3 id="smTitle">個人作答狀況</h3><div class="spacer"></div><button class="ghost" id="smClose">✕</button></div>
+    <div id="smBody"></div>
   </div>
 </div>
 
@@ -229,7 +342,7 @@
     <div id="prBox" class="hidden">
       <div class="row">
         <div style="flex:2"><label>組別（一行一組）</label><textarea id="prGroups" rows="5" placeholder="第1組&#10;第2組"></textarea></div>
-        <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="2" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div></div>
+        <div style="flex:1"><label>快速產生</label><div class="row"><input id="prN" type="number" min="2" max="30" value="6" style="width:70px"><button class="small" id="prGen">組</button></div><button class="small" id="prRoster" style="margin-top:8px;width:100%">使用分組名單</button><label class="inline small"><input type="checkbox" id="prUseRoster"> 學生自動依分組名單</label></div>
       </div>
       <div class="row">
         <label style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="prComment" style="width:auto" checked> 開放評論（學生可以寫評語）</label>

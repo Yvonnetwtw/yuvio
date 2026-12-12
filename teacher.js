@@ -13,11 +13,15 @@ let KEYX = {};           // qid -> full answer-key doc (quiz items, manual score
 let selQ = null, tab = 'q', editing = null, qmImage, quickStart = false;
 let selMode = false, selSet = new Set();
 let unsub = [], unsubAns = null, counts = null;
-let RC = [], RCK = {}, CHK = [], selRc = null, unsubChk = null, rcSummary = null; // 點名
+let RC = [], RCK = {}, CHK = [], CHK_ALL = [], selRc = null, unsubChk = null, rcSummary = null; // 點名
+let TOP = [], POSTS = [], selTop = null; // 討論區
+let HW = [], SUBS = [], AGR = {}, selHw = null, unsubSubs = null, editingHw = null, STATS = null; // 作業／統計
 
 if (!configured) { document.body.innerHTML = notConfiguredHTML(); throw new Error('not configured'); }
 
 const col = name => collection(db, 'courses', C.id, name);
+const pad2 = n => String(n).padStart(2, '0');
+const ymdhm = v => { const d = toDate(v); return d ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : ''; };
 const dref = (name, id) => doc(db, 'courses', C.id, name, id);
 const newId = () => doc(collection(db, '_')).id;
 const joinUrl = code => new URL('s.html?c=' + code, location.href).href;
@@ -84,7 +88,7 @@ $('#newCourseBtn').onclick = async () => {
   try {
     const code = await newCode(); const id = newId();
     const b = writeBatch(db);
-    b.set(doc(db, 'courses', id), { name: name.slice(0, 100), semester: semester.slice(0, 20), code, owner: user.uid, currentQ: null, createdAt: serverTimestamp() });
+    b.set(doc(db, 'courses', id), { name: name.slice(0, 100), semester: semester.slice(0, 20), code, owner: user.uid, teacherName: user.displayName || user.email.split('@')[0], currentQ: null, createdAt: serverTimestamp() });
     b.set(doc(db, 'codes', code), { courseId: id });
     await b.commit();
     location.hash = 'c/' + id;
@@ -93,14 +97,15 @@ $('#newCourseBtn').onclick = async () => {
 $('#backBtn').onclick = () => location.hash = '';
 
 // ---------- open course (live listeners) ----------
-function closeCourse() { unsub.forEach(f => f()); unsub = []; if (unsubAns) unsubAns(); unsubAns = null; if (unsubChk) unsubChk(); unsubChk = null; C = null; counts = null; RC = []; RCK = {}; CHK = []; selRc = null; rcSummary = null; }
+function closeCourse() { unsub.forEach(f => f()); unsub = []; if (unsubAns) unsubAns(); unsubAns = null; if (unsubChk) unsubChk(); unsubChk = null; C = null; counts = null; RC = []; RCK = {}; CHK = []; CHK_ALL = []; selRc = null; rcSummary = null; TOP = []; POSTS = []; selTop = null; HW = []; SUBS = []; AGR = {}; selHw = null; if (unsubSubs) unsubSubs(); unsubSubs = null; editingHw = null; STATS = null; }
 async function openCourse(cid) {
   if (C && C.id === cid) return;
   closeCourse();
   const s = await getDoc(doc(db, 'courses', cid)).catch(fail);
   if (!s || !s.exists()) { toast('找不到課程'); location.hash = ''; return; }
   C = { id: s.id, ...s.data() };
-  show('vCourse'); selQ = null; tab = 'q';
+  if (!C.teacherName) updateDoc(doc(db, 'courses', C.id), { teacherName: user.displayName || user.email.split('@')[0] }).catch(() => {});
+  show('vCourse'); selQ = null; tab = 'a';
   $('#crumb').textContent = C.name;
   const url = joinUrl(C.code);
   const qr = await window.QRCode.toDataURL(url, { margin: 1, width: 440 });
@@ -108,14 +113,14 @@ async function openCourse(cid) {
   ['#code0', '#code1'].forEach(x => $(x).textContent = C.code);
   ['#url0', '#url1'].forEach(x => $(x).textContent = url);
   renderHeader();
-  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; renderHeader(); } }, fail));
+  unsub.push(onSnapshot(doc(db, 'courses', cid), d => { if (d.exists()) { C = { id: d.id, ...d.data() }; renderHeader(); renderDisc(); renderGroups(); renderStudents(); syncCount(); } }, fail));
   unsub.push(onSnapshot(col('questions'), snap => {
     Q = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.createdAt) || 0) - (toDate(b.createdAt) || 0));
     if (!selQ) { const live = Q.find(q => q.status === 'live'); if (live) selectQ(live.id); }
     renderQList(); renderDetail();
   }, fail));
   unsub.push(onSnapshot(col('keys'), snap => { KEYS = {}; KEYX = {}; snap.docs.forEach(d => { KEYS[d.id] = d.data().correct || []; KEYX[d.id] = d.data(); }); renderDetail(); }, fail));
-  unsub.push(onSnapshot(col('students'), snap => { STU = {}; snap.docs.forEach(d => STU[d.id] = d.data()); renderHeader(); renderDetail(); renderStudents(); renderAnns(); }, fail));
+  unsub.push(onSnapshot(col('students'), snap => { STU = {}; snap.docs.forEach(d => STU[d.id] = d.data()); renderHeader(); renderDetail(); renderStudents(); renderAnns(); renderGroups(); syncCount(); }, fail));
   unsub.push(onSnapshot(col('announcements'), snap => { ANN = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('reads'), snap => { READS = snap.docs.map(d => d.data()); renderAnns(); }, fail));
   unsub.push(onSnapshot(col('rollcalls'), snap => {
@@ -124,26 +129,44 @@ async function openCourse(cid) {
     renderRc();
   }, fail));
   unsub.push(onSnapshot(col('rollkeys'), snap => { RCK = {}; snap.docs.forEach(d => RCK[d.id] = d.data()); renderRc(); }, fail));
+  unsub.push(onSnapshot(col('checkins'), snap => { CHK_ALL = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderRc(); }, fail));
+  unsub.push(onSnapshot(col('assignments'), snap => { HW = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderHw(); }, fail));
+  unsub.push(onSnapshot(col('agrades'), snap => { AGR = {}; snap.docs.forEach(d => AGR[d.id] = d.data()); renderHw(); }, fail));
+  unsub.push(onSnapshot(col('topics'), snap => { TOP = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(b.at) || Date.now()) - (toDate(a.at) || Date.now())); renderDisc(); }, fail));
+  unsub.push(onSnapshot(col('posts'), snap => { POSTS = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (toDate(a.at) || Date.now()) - (toDate(b.at) || Date.now())); renderDisc(); }, fail));
   renderAll();
 }
 function renderHeader() {
   if (!C) return;
   $('#cName').textContent = C.name; $('#cSem').textContent = C.semester || '—'; $('#cCode').textContent = C.code;
   const n = studentList().length; $('#joinedN').textContent = n; $('#nJoined').textContent = n;
-  $('#sName').value = C.name; $('#sSem').value = C.semester || '';
+  $('#sName').value = C.name; $('#sSem').value = C.semester || ''; $('#sTeacher').value = C.teacherName || ''; $('#sTa').value = C.ta || '';
 }
 // Students keyed by student ID (one person may join from two phones)
 function studentList() {
-  const by = {};
-  Object.entries(STU).forEach(([uid, s]) => { (by[s.studentId] = by[s.studentId] || { studentId: s.studentId, name: s.name, uids: [], lastSeen: s.lastSeen }).uids.push(uid); });
+  const by = {}, dropped = new Set((C && C.dropped) || []);
+  Object.entries(STU).forEach(([uid, s]) => {
+    if (dropped.has(s.studentId)) return;
+    const x = (by[s.studentId] = by[s.studentId] || { studentId: s.studentId, name: s.name, uids: [], lastSeen: s.lastSeen, joinedAt: s.joinedAt });
+    x.uids.push(uid);
+    if ((toDate(s.lastSeen) || 0) > (toDate(x.lastSeen) || 0)) x.lastSeen = s.lastSeen;
+  });
+  ((C && C.roster) || []).forEach(r => { if (!by[r.studentId] && !dropped.has(r.studentId)) by[r.studentId] = { studentId: r.studentId, name: r.name, uids: [], pending: true }; });
   return Object.values(by).sort((a, b) => a.studentId.localeCompare(b.studentId));
+}
+// keep 修課人數 on the course doc (students can read it)
+let cntT;
+function syncCount() {
+  if (!C) return; const n = studentList().length;
+  if (C.studentCount === n) return;
+  clearTimeout(cntT); cntT = setTimeout(() => updateDoc(doc(db, 'courses', C.id), { studentCount: n }).catch(() => {}), 1500);
 }
 
 $$('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderAll(); });
 function renderAll() {
   $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ['q', 'r', 'a', 's', 'x'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
-  renderQList(); renderDetail(); renderAnns(); renderStudents(); renderRc();
+  ['a', 'q', 'd', 'r', 's', 't', 'x'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  renderQList(); renderDetail(); renderAnns(); renderStudents(); renderRc(); renderDisc(); renderHw(); renderGroups();
 }
 
 // ---------- question list ----------
@@ -416,6 +439,7 @@ function openEditor(q, preset) {
   if (q && q.type === 'peer') q.criteria.forEach((c, k) => addCrit({ name: c, max: critMax(q, k), lo: ((q.scales || [])[k] || {}).lo || '', hi: ((q.scales || [])[k] || {}).hi || '' }));
   else ['內容', '表達', '創意', '時間掌控'].forEach(c => addCrit({ name: c }));
   $('#prComment').checked = q && q.type === 'peer' ? !!q.comment : true;
+  $('#prUseRoster').checked = !!(q && q.type === 'peer' && q.roster);
   $('#qmFolder').value = q ? (q.folder || '') : ($('#qmFolder').value || '');
   $('#qmText').value = q ? q.title : '';
   $('#qmImg').value = '';
@@ -477,6 +501,10 @@ function qzTotal() {
   $('#qzTotal').textContent = items.reduce((s, d) => s + (Number(d.querySelector('.qz-pts').value) || 0), 0);
 }
 $$('#qzBox [data-add]').forEach(b => b.onclick = () => addQzItem({ type: b.dataset.add }));
+$('#prRoster').onclick = () => {
+  const g = groupsOf(); if (!g.length) return toast('這門課還沒有分組名單（學生 → 分組名單）');
+  $('#prGroups').value = g.map(x => x.name).join('\n'); $('#prUseRoster').checked = true; toast('已帶入分組名單');
+};
 $('#prGen').onclick = () => { const n = Math.min(30, Math.max(2, Number($('#prN').value) || 6)); $('#prGroups').value = Array.from({ length: n }, (_, i) => `第${i + 1}組`).join('\n'); };
 const lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
 function addCrit(c = {}) {
@@ -526,7 +554,7 @@ $('#qmSave').onclick = async () => {
     const rowsC = [...$('#prCritRows').children].map(d => ({ name: d.querySelector('.cr-name').value.trim().slice(0, 40), max: Number(d.querySelector('.cr-max').value) || 5, lo: d.querySelector('.cr-lo').value.trim().slice(0, 20), hi: d.querySelector('.cr-hi').value.trim().slice(0, 20) })).filter(c => c.name);
     if (groups.length < 2) return toast('至少要兩組');
     if (!rowsC.length) return toast('至少要一個互評項目');
-    Object.assign(data, { groups, criteria: rowsC.map(c => c.name), scales: rowsC.map(c => ({ max: c.max, lo: c.lo, hi: c.hi })), max: Math.max(...rowsC.map(c => c.max)), comment: $('#prComment').checked });
+    Object.assign(data, { groups, criteria: rowsC.map(c => c.name), scales: rowsC.map(c => ({ max: c.max, lo: c.lo, hi: c.hi })), max: Math.max(...rowsC.map(c => c.max)), comment: $('#prComment').checked, roster: $('#prUseRoster').checked });
   }
   try {
     const id = editing ? editing.id : newId();
@@ -626,87 +654,119 @@ $('#xfGo').onclick = async () => {
   } catch (e) { fail(e); } finally { $('#xfGo').disabled = false; }
 };
 
-// ---------- 點名 roll call ----------
+// ---------- 點名 roll call: 快速簽到 / GPS簽到 / 教師手動點名 ----------
 const STATUS = ['出席', '遲到', '請假', '缺席'];
 const newRcCode = () => String(Math.floor(1000 + Math.random() * 9000));
 function weekdayLabel(d) { return d.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); }
-$('#rcStart').onclick = async () => {
+async function startRc(extra) {
   if (RC.some(r => r.status === 'open') && !confirm('還有一個點名沒有結束，要再開一個新的嗎？')) return;
   try {
     const id = newId(), late = Math.max(0, Number($('#rcLate').value) || 0);
     const b = writeBatch(db);
-    b.set(dref('rollcalls', id), { title: weekdayLabel(new Date()), status: 'open', lateAfter: late, openedAt: serverTimestamp(), closedAt: null });
+    b.set(dref('rollcalls', id), { title: weekdayLabel(new Date()), status: 'open', mode: 'code', lateAfter: late, openedAt: serverTimestamp(), closedAt: null, ...extra });
+    b.set(dref('rollkeys', id), { code: newRcCode(), marks: {} });
+    await b.commit(); selectRc(id);
+  } catch (e) { fail(e); }
+}
+$('#rcStart').onclick = () => startRc({});
+$('#rcGps').onclick = () => {
+  if (!navigator.geolocation) return toast('這台裝置不支援定位');
+  toast('取得老師位置中…（請允許瀏覽器使用位置）');
+  navigator.geolocation.getCurrentPosition(p => startRc({ mode: 'gps', lat: p.coords.latitude, lng: p.coords.longitude, radius: Number($('#rcRadius').value) || 100, acc: Math.round(p.coords.accuracy || 0) }),
+    err => toast(err.code === 1 ? '請允許瀏覽器使用位置後再試' : '無法取得位置，請再試一次'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
+$('#rcManual').onclick = async () => {
+  try {
+    const id = newId(), b = writeBatch(db);
+    b.set(dref('rollcalls', id), { title: weekdayLabel(new Date()), status: 'manual', mode: 'manual', lateAfter: 0, openedAt: serverTimestamp(), closedAt: null });
     b.set(dref('rollkeys', id), { code: newRcCode(), marks: {} });
     await b.commit(); selectRc(id);
   } catch (e) { fail(e); }
 };
-function selectRc(id) {
-  selRc = id; CHK = []; rcSummary = null;
-  if (unsubChk) unsubChk();
-  unsubChk = id ? onSnapshot(query(col('checkins'), where('rid', '==', id)), snap => { CHK = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderRc(); }, fail) : null;
-  renderRc();
-}
+$('#rcDl').onclick = () => $('#expRc').click();
+function selectRc(id) { selRc = id; rcSummary = null; renderRc(); }
 // status of one student in one roll call: manual mark > check-in time > absent
 function rcStatus(r, key, chk, sid) {
   const m = ((key || {}).marks || {})[sid];
-  if (m) return { s: m, manual: true, at: chk && chk.at };
+  if (m) return { s: m, manual: true, at: chk && chk.at, dist: chk && chk.dist };
   if (chk) {
     const late = r.lateAfter > 0 && toDate(r.openedAt) && toDate(chk.at) && (toDate(chk.at) - toDate(r.openedAt)) > r.lateAfter * 60000;
-    return { s: late ? '遲到' : '出席', at: chk.at };
+    return { s: late ? '遲到' : '出席', at: chk.at, dist: chk.dist };
   }
-  return { s: r.status === 'open' ? '未簽到' : '缺席' };
+  return { s: r.status === 'open' ? '未簽到' : r.status === 'manual' ? '未點' : '缺席' };
 }
-const chipCls = s => s === '出席' ? 'done' : s === '遲到' ? 'late' : s === '請假' ? 'res' : s === '未簽到' ? '' : 'abs';
+const chipCls = s => s === '出席' ? 'done' : s === '遲到' ? 'late' : s === '請假' ? 'res' : (s === '未簽到' || s === '未點') ? '' : 'abs';
+function rcRows(r) {
+  const key = RCK[r.id] || {}, bySid = {};
+  CHK_ALL.filter(c => c.rid === r.id).forEach(c => { if (!bySid[c.studentId] || toDate(c.at) < toDate(bySid[c.studentId].at)) bySid[c.studentId] = c; });
+  return studentList().map(st => ({ st, ...rcStatus(r, key, bySid[st.studentId], st.studentId) }));
+}
+const modeLabel = r => r.mode === 'gps' ? '📍 GPS' : r.mode === 'manual' ? '✍️ 手動' : '⚡ 快速';
 function renderRc() {
   if (!C) return;
-  $('#rcList').innerHTML = RC.map(r => `<div class="qitem ${r.id === selRc ? 'on' : ''}" data-rc="${r.id}"><div class="row small muted" style="gap:6px">${r.status === 'open' ? '<span class="pill live">點名中</span>' : '<span class="pill closed">已結束</span>'}</div><div class="t">${esc(r.title)}</div></div>`).join('') || '<p class="muted small">還沒有點名紀錄</p>';
+  $('#rcCount').textContent = `共有 ${RC.length} 張出席紀錄表`;
+  $('#rcList').innerHTML = RC.map(r => {
+    const rows = rcRows(r), n = rows.filter(x => x.s === '出席' || x.s === '遲到').length, tot = rows.length;
+    return `<div class="qitem ${r.id === selRc ? 'on' : ''}" data-rc="${r.id}"><div class="row small muted" style="gap:6px">${r.status === 'open' ? '<span class="pill live">點名中</span>' : r.status === 'manual' ? '<span class="pill">手動點名</span>' : '<span class="pill closed">已結束</span>'}${modeLabel(r)}</div>
+      <div class="row"><div class="t">${ymdhm(r.openedAt) || esc(r.title)}</div><div class="spacer"></div><span class="small">出席人數：<b>${n}/${tot}</b> ${tot ? Math.round(n * 100 / tot) : 0}%</span></div></div>`;
+  }).join('') || '<p class="muted small">還沒有點名紀錄</p>';
   $$('#rcList [data-rc]').forEach(el => el.onclick = () => selectRc(el.dataset.rc));
   if (rcSummary) return renderRcSummary();
   const r = RC.find(x => x.id === selRc);
-  if (!r) { $('#rcMain').innerHTML = '<div class="card muted">左側按「＋ 開始點名」，或點選一次點名紀錄。</div>'; return; }
-  const key = RCK[r.id] || {}, studs = studentList();
-  const bySid = {}; CHK.forEach(c => { if (!bySid[c.studentId] || toDate(c.at) < toDate(bySid[c.studentId].at)) bySid[c.studentId] = c; });
-  const rows = studs.map(st => ({ st, ...rcStatus(r, key, bySid[st.studentId], st.studentId) }));
-  // students who checked in but aren't in the list (shouldn't happen, but just in case)
+  if (!r) { $('#rcMain').innerHTML = '<div class="card muted">左側選擇一種點名方式，或點選一張出席紀錄表。</div>'; return; }
+  const key = RCK[r.id] || {}, rows = rcRows(r);
   const cnt = s => rows.filter(x => x.s === s).length;
-  const live = r.status === 'open';
+  const live = r.status === 'open', manual = r.mode === 'manual', gps = r.mode === 'gps';
+  const mk = (sid, cur) => `<div class="mk-btns">${STATUS.map((s, i) => `<button class="s${i + 1} ${cur === s ? 'on' : ''}" data-mk="${esc(sid)}" data-v="${s}">${s}</button>`).join('')}</div>`;
   let h = `<div class="card">
     <div class="row wrap noprez" style="gap:8px;margin-bottom:10px">
-      ${live ? '<button class="live" data-rcact="close">■ 結束點名</button><button data-rcact="code">換一組簽到碼</button>' : '<button data-rcact="reopen">重新開放簽到</button>'}
-      <button data-rcact="present">投影簽到碼</button><div class="spacer"></div><button class="danger" data-rcact="del">刪除這次點名</button>
+      ${manual ? '<button class="primary" data-rcact="allin">全部設為出席</button><button data-rcact="done">完成點名</button>' : live ? `<button class="live" data-rcact="close">■ 結束點名</button>${gps ? '' : '<button data-rcact="code">換一組簽到碼</button>'}` : '<button data-rcact="reopen">重新開放簽到</button>'}
+      ${!manual ? '<button data-rcact="present">投影</button>' : ''}<div class="spacer"></div><button data-rcact="dl">下載這次</button><button class="danger" data-rcact="del">刪除</button>
     </div>
     <div class="row" style="align-items:flex-start;gap:24px;flex-wrap:wrap">
       <div style="flex:1;min-width:220px">
-        <div class="small muted">${live ? '<span class="pill live">● 點名中</span>' : '<span class="pill closed">已結束</span>'} ${esc(r.title)}${r.lateAfter ? ` · 超過 ${r.lateAfter} 分鐘算遲到` : ''}</div>
-        ${live ? `<div class="small muted" style="margin-top:14px">簽到碼</div><div class="rc-code">${esc(key.code || '----')}</div><div class="small muted">學生：手機 → 課程 → 點名簽到 → 輸入簽到碼</div>` : ''}
+        <div class="small muted">${live ? '<span class="pill live">● 點名中</span>' : manual ? '<span class="pill">✍️ 教師手動點名</span>' : '<span class="pill closed">已結束</span>'} ${ymdhm(r.openedAt)} · ${modeLabel(r)}${r.lateAfter && !manual ? ` · 超過 ${r.lateAfter} 分鐘算遲到` : ''}</div>
+        ${live && !gps ? `<div class="small muted" style="margin-top:14px">簽到碼</div><div class="rc-code">${esc(key.code || '----')}</div><div class="small muted">學生：手機 → 課程 → 點名簽到 → 輸入簽到碼</div>` : ''}
+        ${live && gps ? `<div class="rc-code" style="font-size:40px;letter-spacing:2px">📍 GPS 簽到中</div><div class="small muted">學生：手機 → 課程 → 點名簽到 → 取得位置並簽到（${r.radius} 公尺內）</div>` : ''}
+        ${manual ? '<p class="small muted" style="margin-top:10px">不用手機：直接點每位學生的狀態。沒點的算「缺席」。</p>' : ''}
       </div>
       <div class="row" style="gap:20px">
         <div class="stat"><span class="small muted">出席</span><span class="bignum" style="color:var(--ok)">${cnt('出席')}</span></div>
         <div class="stat"><span class="small muted">遲到</span><span class="bignum" style="color:#b45309">${cnt('遲到')}</span></div>
         <div class="stat"><span class="small muted">請假</span><span class="bignum" style="color:var(--brand)">${cnt('請假')}</span></div>
-        <div class="stat"><span class="small muted">${live ? '未簽到' : '缺席'}</span><span class="bignum" style="color:var(--warn)">${cnt(live ? '未簽到' : '缺席')}</span></div>
+        <div class="stat"><span class="small muted">${live ? '未簽到' : manual ? '未點' : '缺席'}</span><span class="bignum" style="color:var(--warn)">${cnt(live ? '未簽到' : manual ? '未點' : '缺席') + (manual ? cnt('缺席') : 0)}</span></div>
       </div>
     </div>
-    <table class="noprez" style="margin-top:14px"><tr><th>學號</th><th>姓名</th><th>狀態</th><th>簽到時間</th><th>手動設定</th></tr>
-    ${rows.map(x => `<tr><td>${esc(x.st.studentId)}</td><td>${esc(x.st.name)}</td><td><span class="chip ${chipCls(x.s)}">${x.s}</span>${x.manual ? ' <span class="small muted">（手動）</span>' : ''}</td><td class="muted">${x.at ? fmtTime(x.at) : ''}</td>
-      <td><select class="rc-mark" data-sid="${esc(x.st.studentId)}" style="width:auto;padding:3px 6px"><option value="">自動</option>${STATUS.map(s => `<option ${((key.marks || {})[x.st.studentId] === s) ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="5" class="muted">還沒有學生加入這門課</td></tr>'}
+    <table class="noprez" style="margin-top:14px"><tr><th>學號</th><th>姓名</th><th>狀態</th>${manual ? '' : `<th>簽到時間</th>${gps ? '<th>距離</th>' : ''}`}<th>${manual ? '點名' : '手動設定'}</th></tr>
+    ${rows.map(x => `<tr><td>${esc(x.st.studentId)}</td><td>${esc(x.st.name)}</td><td><span class="chip ${chipCls(x.s)}">${x.s}</span>${x.manual && !manual ? ' <span class="small muted">（手動）</span>' : ''}</td>
+      ${manual ? '' : `<td class="muted">${x.at ? fmtTime(x.at) : ''}</td>${gps ? `<td class="muted">${x.dist != null ? x.dist + ' m' : ''}</td>` : ''}`}
+      <td>${manual ? mk(x.st.studentId, (key.marks || {})[x.st.studentId]) : `<select class="rc-mark" data-sid="${esc(x.st.studentId)}" style="width:auto;padding:3px 6px"><option value="">自動</option>${STATUS.map(s => `<option ${((key.marks || {})[x.st.studentId] === s) ? 'selected' : ''}>${s}</option>`).join('')}</select>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">還沒有學生</td></tr>'}
     </table>
-    <p class="small muted noprez">「自動」＝依簽到時間判斷。學生如果沒手機，可以直接在這裡設定。</p>
+    ${manual ? '' : '<p class="small muted noprez">「自動」＝依簽到時間判斷。學生如果沒手機，可以直接在這裡設定。</p>'}
   </div>`;
   $('#rcMain').innerHTML = h;
-  $$('#rcMain [data-rcact]').forEach(b => b.onclick = () => rcAction(r, b.dataset.rcact).catch(fail));
+  $$('#rcMain [data-rcact]').forEach(b => b.onclick = () => rcAction(r, b.dataset.rcact, rows).catch(fail));
   $$('#rcMain .rc-mark').forEach(sel => sel.onchange = () => updateDoc(dref('rollkeys', r.id), { ['marks.' + sel.dataset.sid]: sel.value || null }).then(() => toast('已更新')).catch(fail));
+  $$('#rcMain [data-mk]').forEach(b => b.onclick = () => {
+    const cur = (key.marks || {})[b.dataset.mk];
+    updateDoc(dref('rollkeys', r.id), { ['marks.' + b.dataset.mk]: cur === b.dataset.v ? null : b.dataset.v }).catch(fail);
+  });
 }
-async function rcAction(r, act) {
+async function rcAction(r, act, rows) {
   const ref = dref('rollcalls', r.id);
-  if (act === 'close') return updateDoc(ref, { status: 'closed', closedAt: serverTimestamp() });
+  if (act === 'close') { await updateDoc(ref, { status: 'closed', closedAt: serverTimestamp() }); r.status = 'closed'; RC = RC.map(x => x.id === r.id ? { ...x, status: 'closed' } : x); return publishStats(true); }
   if (act === 'reopen') return updateDoc(ref, { status: 'open', closedAt: null });
   if (act === 'code') return updateDoc(dref('rollkeys', r.id), { code: newRcCode() });
+  if (act === 'allin') { const marks = {}; rows.forEach(x => { if (!((RCK[r.id] || {}).marks || {})[x.st.studentId]) marks['marks.' + x.st.studentId] = '出席'; }); return Object.keys(marks).length ? updateDoc(dref('rollkeys', r.id), marks) : null; }
+  if (act === 'done') { await updateDoc(ref, { closedAt: serverTimestamp() }); toast('已完成點名'); return publishStats(true); }
   if (act === 'present') { document.body.classList.add('present', 'present-rc'); document.documentElement.requestFullscreen?.().catch(() => {}); toast('按 Esc 離開投影'); return; }
+  if (act === 'dl') {
+    const lines = [['學號', '姓名', '狀態', '簽到時間', '距離(公尺)'], ...rows.map(x => [x.st.studentId, x.st.name, x.s === '未點' ? '缺席' : x.s, x.at ? isoTime(x.at) : '', x.dist ?? ''])];
+    return download(`${C.name}_點名_${ymdhm(r.openedAt).replace(/[: ]/g, '')}.csv`, '﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+  }
   if (act === 'del') {
-    if (!confirm(`刪除「${r.title}」這次點名和所有簽到紀錄？`)) return;
-    const snap = await getDocs(query(col('checkins'), where('rid', '==', r.id)));
-    await commitDeletes(snap.docs.map(d => d.ref));
+    if (!confirm(`刪除 ${ymdhm(r.openedAt)} 這張出席紀錄表和所有簽到？`)) return;
+    await commitDeletes(CHK_ALL.filter(c => c.rid === r.id).map(c => dref('checkins', c.id)));
     const b = writeBatch(db); b.delete(ref); b.delete(dref('rollkeys', r.id)); await b.commit();
     selectRc(null);
   }
@@ -729,7 +789,7 @@ function attendanceMatrix(all) {
   return { rcs, rows };
 }
 $('#rcSummaryBtn').onclick = async () => {
-  try { rcSummary = attendanceMatrix(await loadAllCheckins()); selRc = null; if (unsubChk) unsubChk(); unsubChk = null; renderRc(); } catch (e) { fail(e); }
+  rcSummary = attendanceMatrix(CHK_ALL); selRc = null; renderRc();
 };
 function renderRcSummary() {
   const { rcs, rows } = rcSummary;
@@ -744,9 +804,9 @@ function renderRcSummary() {
 }
 $('#expRc').onclick = async () => {
   try {
-    const { rcs, rows } = attendanceMatrix(await loadAllCheckins());
-    const head = ['學號', '姓名', ...rcs.map(r => r.title), '出席次數', '出席率'];
-    const lines = [head, ...rows.map(x => [x.st.studentId, x.st.name, ...x.cells, x.present, x.rate + '%'])];
+    const { rcs, rows } = attendanceMatrix(CHK_ALL);
+    const head = ['學號', '姓名', ...rcs.map(r => ymdhm(r.openedAt) || r.title), '出席次數', '出席率'];
+    const lines = [head, ...rows.map(x => [x.st.studentId, x.st.name, ...x.cells.map(c => c === '未點' ? '缺席' : c), x.present, x.rate + '%'])];
     download(`${C.name}_點名紀錄.csv`, '\uFEFF' + lines.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
   } catch (e) { fail(e); }
 };
@@ -796,6 +856,365 @@ $('#pkGo').onclick = async () => {
   pkInfo((await pickPool()).length);
 };
 
+// ---------- 學生討論區 discussion ----------
+$('#discOn').onchange = () => updateDoc(doc(db, 'courses', C.id), { discussOn: $('#discOn').checked }).then(() => toast($('#discOn').checked ? '討論區已開放' : '討論區已關閉')).catch(fail);
+$('#dPost').onclick = async () => {
+  const title = $('#dTitle').value.trim(); if (!title) return toast('請輸入討論主題');
+  try {
+    const id = newId();
+    await setDoc(dref('topics', id), { title: title.slice(0, 200), body: $('#dBody').value.slice(0, 5000), open: true, at: serverTimestamp() });
+    $('#dTitle').value = ''; $('#dBody').value = ''; selTop = id; renderDisc(); toast('已新增討論');
+  } catch (e) { fail(e); }
+};
+function renderDisc() {
+  if (!C) return;
+  const on = C.discussOn !== false;
+  $('#discOn').checked = on;
+  $('#discOnTxt').textContent = on ? '開放中：學生可以在「回饋討論」回覆。' : '已關閉：學生看得到內容，但不能回覆。';
+  $('#dList').innerHTML = TOP.map(t => { const n = POSTS.filter(p => p.tid === t.id).length; return `<div class="qitem ${t.id === selTop ? 'on' : ''}" data-top="${t.id}"><div class="row small muted" style="gap:6px">${t.open === false ? '<span class="pill closed">已關閉回覆</span>' : ''}${t.uid ? `<span class="pill brand">${esc(t.name || '學生')}</span>` : ''}${n} 則回覆 · ${fmtTime(t.at)}</div><div class="t">${esc(t.title)}</div></div>`; }).join('') || '<p class="muted small">還沒有討論主題</p>';
+  $$('#dList [data-top]').forEach(el => el.onclick = () => { selTop = el.dataset.top; renderDisc(); });
+  const t = TOP.find(x => x.id === selTop);
+  if (!t) { $('#dMain').innerHTML = '<div class="card muted">左側新增討論主題，或點選一個主題查看同學的回覆。</div>'; return; }
+  const ps = POSTS.filter(p => p.tid === t.id);
+  $('#dMain').innerHTML = `<div class="card">
+    <div class="row wrap" style="gap:8px"><h3 style="flex:1">${esc(t.title)}</h3>
+      <button class="small" data-dact="toggle">${t.open === false ? '重新開放回覆' : '關閉回覆'}</button><button class="small danger" data-dact="del">刪除主題</button></div>
+    ${t.body ? `<div style="white-space:pre-wrap;margin:8px 0">${esc(t.body)}</div>` : ''}
+    <div class="small muted" style="margin:8px 0">${ps.length} 則回覆</div>
+    <div>${ps.map(p => `<div class="post ${p.teacher ? 'teacher' : ''}"><div class="row who"><span><b>${esc(p.name)}</b> ${p.teacher ? '' : esc(p.studentId)} · ${fmtTime(p.at)}</span><div class="spacer"></div><button class="ghost small danger" data-pdel="${p.id}">刪除</button></div><div class="txt">${esc(p.text)}</div></div>`).join('') || '<p class="muted small">還沒有人回覆</p>'}</div>
+    <label>老師回覆</label><textarea id="dReply" rows="2" placeholder="以「老師」身分回覆"></textarea>
+    <div class="row" style="margin-top:8px"><div class="spacer"></div><button class="primary" id="dReplyBtn">回覆</button></div>
+  </div>`;
+  $$('#dMain [data-dact]').forEach(b => b.onclick = async () => {
+    try {
+      if (b.dataset.dact === 'toggle') return updateDoc(dref('topics', t.id), { open: t.open === false });
+      if (!confirm(`刪除「${t.title}」和所有回覆？`)) return;
+      await commitDeletes(ps.map(p => dref('posts', p.id))); await deleteDoc(dref('topics', t.id)); selTop = null; renderDisc();
+    } catch (e) { fail(e); }
+  });
+  $$('#dMain [data-pdel]').forEach(b => b.onclick = () => { if (confirm('刪除這則回覆？')) deleteDoc(dref('posts', b.dataset.pdel)).catch(fail); });
+  $('#dReplyBtn').onclick = async () => {
+    const text = $('#dReply').value.trim(); if (!text) return;
+    try { await setDoc(dref('posts', newId()), { tid: t.id, uid: user.uid, studentId: '', name: '老師', teacher: true, text: text.slice(0, 2000), at: serverTimestamp() }); $('#dReply').value = ''; }
+    catch (e) { fail(e); }
+  };
+}
+
+// ---------- sub-tabs ----------
+$$('.subtabs button').forEach(b => b.onclick = () => {
+  const box = b.parentElement;
+  [...box.children].forEach(x => { x.classList.toggle('on', x === b); const p = $('#sub-' + x.dataset.sub); if (p) p.classList.toggle('hidden', x !== b); });
+});
+
+// ---------- 分組名單 groups (stored on the course doc), Zuvio-style ----------
+const groupsOf = () => (C && C.groups) || [];
+const saveGroups = g => updateDoc(doc(db, 'courses', C.id), { groups: g }).catch(fail);
+let gSelSet = new Set();
+$('#gNew').onclick = () => {
+  const g = groupsOf(), sel = [...gSelSet];
+  const name = prompt('新組別名稱', `第${g.length + 1}組`); if (!name || !name.trim()) return;
+  saveGroups([...g.map(x => ({ ...x, members: (x.members || []).filter(m => !gSelSet.has(m)) })), { name: name.trim().slice(0, 40), members: sel }]).then(() => { gSelSet = new Set(); toast(sel.length ? `已建立「${name.trim()}」，${sel.length} 人` : `已建立「${name.trim()}」`); });
+};
+$('#gRandom').onclick = () => {
+  const studs = studentList().map(s => s.studentId);
+  if (!studs.length) return toast('還沒有學生');
+  const n = Number(prompt('自動分組：要分成幾組？（會重新分配全班）', String(Math.max(2, groupsOf().length || 6))));
+  if (!n || n < 1) return;
+  for (let i = studs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [studs[i], studs[j]] = [studs[j], studs[i]]; }
+  const g = Array.from({ length: Math.min(n, 30) }, (_, i) => ({ name: (groupsOf()[i] || {}).name || `第${i + 1}組`, members: [] }));
+  studs.forEach((sid, i) => g[i % g.length].members.push(sid));
+  gSelSet = new Set(); saveGroups(g).then(() => toast('已自動分組'));
+};
+$('#gClear').onclick = () => { if (confirm('清除所有分組？')) { gSelSet = new Set(); saveGroups([]); } };
+$('#gAll').onclick = e => { e.preventDefault(); $$('#gUn input[data-gs]').forEach(c => gSelSet.add(c.dataset.gs)); renderGroups(); };
+$('#gNone').onclick = e => { e.preventDefault(); gSelSet = new Set(); renderGroups(); };
+$('#gSearch').oninput = renderGroups;
+$('#gCsv').onclick = () => {
+  const studs = studentList(), g = groupsOf();
+  const lines = [['組別', '學號', '姓名'], ...g.flatMap(x => (x.members || []).map(sid => [x.name, sid, (studs.find(s => s.studentId === sid) || {}).name || ''])),
+    ...studs.filter(s => !g.some(x => (x.members || []).includes(s.studentId))).map(s => ['未分組', s.studentId, s.name])];
+  download(`${C.name}_分組名單.csv`, '﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+};
+function renderGroups() {
+  if (!C) return;
+  const g = groupsOf(), studs = studentList(), q = ($('#gSearch').value || '').trim().toLowerCase();
+  const name = sid => (studs.find(s => s.studentId === sid) || {}).name || sid;
+  const assigned = new Set(g.flatMap(x => x.members || []));
+  const un = studs.filter(s => !assigned.has(s.studentId) && (!q || (s.studentId + s.name).toLowerCase().includes(q)));
+  gSelSet.forEach(sid => { if (assigned.has(sid) || !studs.some(s => s.studentId === sid)) gSelSet.delete(sid); });
+  $('#gTotal').textContent = studs.length; $('#gSel').textContent = gSelSet.size;
+  $('#gUn').innerHTML = un.map((s, i) => `<label><input type="checkbox" data-gs="${esc(s.studentId)}" ${gSelSet.has(s.studentId) ? 'checked' : ''}> <span class="muted small">${esc(s.studentId)}</span> ${esc(s.name)}</label>`).join('') || '<p class="muted small">全部都分好組了</p>';
+  $('#gBoard').innerHTML = g.map((x, i) => `<div class="gbox"><div class="gh"><span data-rn="${i}" class="clickable" title="改組名">${esc(x.name)}</span><span class="small muted">(${(x.members || []).length})</span><div class="spacer"></div>
+      <button class="small" data-addto="${i}" ${gSelSet.size ? '' : 'disabled'}>＋ 加入已勾選</button><button class="ghost small danger" data-gdel="${i}" title="刪除組別">✕</button></div>
+      ${(x.members || []).filter(sid => !q || (sid + name(sid)).toLowerCase().includes(q)).map(sid => `<div class="gm"><span><span class="muted small">${esc(sid)}</span> ${esc(name(sid))}</span><button class="ghost small muted" data-out="${i}|${esc(sid)}" title="移出">✕</button></div>`).join('') || '<div class="small muted">（空）</div>'}</div>`).join('') || '<p class="muted small" style="text-align:center">還沒有組別。勾選左邊學生後按「加入新組別」，或按「自動分組」。</p>';
+  $$('#gUn [data-gs]').forEach(c => c.onchange = () => { c.checked ? gSelSet.add(c.dataset.gs) : gSelSet.delete(c.dataset.gs); $('#gSel').textContent = gSelSet.size; $$('#gBoard [data-addto]').forEach(b => b.disabled = !gSelSet.size); });
+  $$('#gBoard [data-addto]').forEach(b => b.onclick = () => { const i = Number(b.dataset.addto); saveGroups(g.map((x, j) => j === i ? { ...x, members: [...(x.members || []), ...gSelSet] } : x)).then(() => { gSelSet = new Set(); }); });
+  $$('#gBoard [data-out]').forEach(b => b.onclick = () => { const [i, sid] = b.dataset.out.split('|'); saveGroups(g.map((x, j) => j === Number(i) ? { ...x, members: (x.members || []).filter(m => m !== sid) } : x)); });
+  $$('#gBoard [data-gdel]').forEach(b => b.onclick = () => { const i = Number(b.dataset.gdel); if (confirm(`刪除「${g[i].name}」？組員會回到未分組。`)) saveGroups(g.filter((_, j) => j !== i)); });
+  $$('#gBoard [data-rn]').forEach(el => el.onclick = () => { const i = Number(el.dataset.rn), nm = prompt('組名', g[i].name); if (nm && nm.trim()) saveGroups(g.map((x, j) => j === i ? { ...x, name: nm.trim().slice(0, 40) } : x)); });
+}
+
+// ---------- 作業 assignments ----------
+const toLocalInput = d => d ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '';
+function resetHwForm() {
+  editingHw = null; $('#hwFormTitle').textContent = '＋ 新增作業'; $('#hwSave').textContent = '發布作業'; $('#hwCancelEdit').classList.add('hidden');
+  $('#hwTitle').value = ''; $('#hwBody').value = ''; $('#hwMax').value = 100;
+  const d = new Date(Date.now() + 7 * 864e5); d.setHours(23, 59, 0, 0); $('#hwDue').value = toLocalInput(d);
+  $('#hwText').checked = $('#hwImg').checked = $('#hwLink').checked = true; $('#hwLate').checked = false;
+}
+resetHwForm();
+$('#hwCancelEdit').onclick = resetHwForm;
+$('#hwSave').onclick = async () => {
+  const title = $('#hwTitle').value.trim(); if (!title) return toast('請輸入作業名稱');
+  const due = $('#hwDue').value ? new Date($('#hwDue').value) : null;
+  if (!due || isNaN(due)) return toast('請設定截止時間');
+  const kinds = { text: $('#hwText').checked, img: $('#hwImg').checked, link: $('#hwLink').checked };
+  if (!kinds.text && !kinds.img && !kinds.link) return toast('至少選一種繳交方式');
+  const data = { title: title.slice(0, 200), body: $('#hwBody').value.slice(0, 5000), due, max: Math.max(0, Number($('#hwMax').value) || 0), kinds, allowLate: $('#hwLate').checked };
+  try {
+    if (editingHw) { await updateDoc(dref('assignments', editingHw), data); toast('已更新作業'); selHw = editingHw; }
+    else { const id = newId(); await setDoc(dref('assignments', id), { ...data, closed: false, published: false, at: serverTimestamp() }); selectHw(id); toast('已發布作業'); }
+    resetHwForm();
+  } catch (e) { fail(e); }
+};
+function selectHw(id) {
+  selHw = id; SUBS = [];
+  if (unsubSubs) unsubSubs();
+  unsubSubs = id ? onSnapshot(query(col('submissions'), where('hid', '==', id)), snap => { SUBS = snap.docs.map(d => ({ id: d.id, ...d.data() })); renderHw(); }, fail) : null;
+  hwImgs = {}; renderHw();
+}
+let hwImgs = {}; // uid -> images (loaded on demand)
+function hwStatus(h, sub) {
+  if (!sub) return toDate(h.due) < new Date() ? { s: '未繳交', c: 'abs' } : { s: '未繳交', c: '' };
+  return sub.late ? { s: '遲交', c: 'late' } : { s: '已繳交', c: 'done' };
+}
+function renderHw() {
+  if (!C) return;
+  const now = new Date();
+  $('#hwList').innerHTML = HW.map(h => {
+    const n = h.id === selHw ? SUBS.length : null, past = toDate(h.due) < now;
+    return `<div class="qitem ${h.id === selHw ? 'on' : ''}" data-hw="${h.id}"><div class="row small muted" style="gap:6px">${h.closed ? '<span class="pill closed">已停止繳交</span>' : past ? '<span class="pill">已截止</span>' : '<span class="pill live">繳交中</span>'}${h.published ? '<span class="pill brand">已公布成績</span>' : ''}截止 ${fmtTime(h.due)}</div><div class="t">${esc(h.title)}</div></div>`;
+  }).join('') || '<p class="muted small">還沒有作業</p>';
+  $$('#hwList [data-hw]').forEach(el => el.onclick = () => selectHw(el.dataset.hw));
+  const h = HW.find(x => x.id === selHw);
+  if (!h) { $('#hwMain').innerHTML = '<div class="card muted">左側新增作業，或點選一份作業查看繳交狀況與評分。</div>'; return; }
+  const g = (AGR[h.id] || {}).g || {};
+  const studs = studentList();
+  const subOf = st => SUBS.filter(x => st.uids.includes(x.uid)).sort((a, b) => toDate(b.at) - toDate(a.at))[0];
+  const rows = studs.map(st => ({ st, sub: subOf(st) }));
+  const nSub = rows.filter(r => r.sub).length, nLate = rows.filter(r => r.sub && r.sub.late).length;
+  $('#hwMain').innerHTML = `<div class="card">
+    <div class="row wrap" style="gap:8px"><h3 style="flex:1">${esc(h.title)}</h3>
+      <button class="small" data-hact="edit">編輯</button>
+      <button class="small" data-hact="${h.closed ? 'open' : 'close'}">${h.closed ? '重新開放繳交' : '停止繳交'}</button>
+      <button class="small primary" data-hact="publish">${h.published ? '更新已公布的成績' : '公布成績給學生'}</button>
+      <button class="small" data-hact="csv">下載 CSV</button>
+      <button class="small danger" data-hact="del">刪除</button></div>
+    <div class="small muted" style="margin:6px 0">截止 ${fmtTime(h.due)}${h.allowLate ? '（截止後可遲交）' : ''} · 滿分 ${h.max} · 繳交方式：${[h.kinds?.text && '文字', h.kinds?.img && '照片', h.kinds?.link && '連結'].filter(Boolean).join('、')}</div>
+    ${h.body ? `<div style="white-space:pre-wrap;margin-bottom:8px">${esc(h.body)}</div>` : ''}
+    <div class="row" style="gap:22px;margin:8px 0 12px">
+      <div class="stat"><span class="small muted">準時繳交</span><span class="bignum" style="color:var(--ok)">${nSub - nLate}</span></div>
+      <div class="stat"><span class="small muted">遲交</span><span class="bignum" style="color:#b45309">${nLate}</span></div>
+      <div class="stat"><span class="small muted">未繳交</span><span class="bignum" style="color:var(--warn)">${studs.length - nSub}</span></div></div>
+    ${rows.map(({ st, sub }) => { const sts = hwStatus(h, sub), gr = g[st.studentId] || {};
+      return `<div class="hw-sub"><div class="row wrap" style="gap:8px"><b>${esc(st.name)}</b><span class="small muted">${esc(st.studentId)}</span><span class="chip ${sts.c}">${sts.s}</span>${sub ? `<span class="small muted">${fmtTime(sub.at)}${sub.edits ? `（修改 ${sub.edits} 次）` : ''}</span>` : ''}<div class="spacer"></div>
+        <span class="small">分數</span><input class="manual" type="number" min="0" max="${h.max}" data-gs="${esc(st.studentId)}" value="${gr.score ?? ''}"><span class="small muted">/ ${h.max}</span></div>
+        ${sub ? `${sub.text ? `<div class="txt" style="white-space:pre-wrap;margin-top:6px">${esc(sub.text)}</div>` : ''}
+          ${sub.link ? `<div class="small" style="margin-top:4px">🔗 <a href="${esc(/^https?:\/\//.test(sub.link) ? sub.link : 'https://' + sub.link)}" target="_blank" rel="noopener">${esc(sub.link)}</a></div>` : ''}
+          ${sub.nImg ? (hwImgs[sub.uid] ? `<div class="hw-imgs">${hwImgs[sub.uid].map(src => `<img src="${src}" data-lb>`).join('')}</div>` : `<button class="small" data-loadimg="${sub.uid}" style="margin-top:6px">📷 顯示 ${sub.nImg} 張照片</button>`) : ''}` : ''}
+        <input class="hw-cmt" data-gc="${esc(st.studentId)}" placeholder="評語（選填，公布後學生看得到）" value="${esc(gr.comment || '')}" style="margin-top:6px"></div>`; }).join('') || '<p class="muted">還沒有學生加入</p>'}
+  </div>`;
+  const saveG = (sid, field, val) => setDoc(dref('agrades', h.id), { g: { [sid]: { ...(g[sid] || {}), [field]: val } } }, { merge: true }).then(() => toast('已儲存')).catch(fail);
+  $$('#hwMain [data-gs]').forEach(el => el.onchange = () => saveG(el.dataset.gs, 'score', el.value === '' ? null : Number(el.value)));
+  $$('#hwMain [data-gc]').forEach(el => el.onchange = () => saveG(el.dataset.gc, 'comment', el.value.slice(0, 1000)));
+  $$('#hwMain [data-loadimg]').forEach(b => b.onclick = async () => {
+    try { const d = await getDoc(dref('subimgs', h.id + '_' + b.dataset.loadimg)); hwImgs[b.dataset.loadimg] = d.exists() ? (d.data().images || []) : []; renderHw(); } catch (e) { fail(e); }
+  });
+  $$('#hwMain img[data-lb]').forEach(i => i.onclick = () => lightbox(i.src));
+  $$('#hwMain [data-hact]').forEach(b => b.onclick = () => hwAction(h, b.dataset.hact, rows, g).catch(fail));
+}
+async function hwAction(h, act, rows, g) {
+  const ref = dref('assignments', h.id);
+  if (act === 'edit') {
+    editingHw = h.id; $('#hwFormTitle').textContent = '編輯作業'; $('#hwSave').textContent = '儲存修改'; $('#hwCancelEdit').classList.remove('hidden');
+    $('#hwTitle').value = h.title; $('#hwBody').value = h.body || ''; $('#hwMax').value = h.max; $('#hwDue').value = toLocalInput(toDate(h.due));
+    $('#hwText').checked = !!h.kinds?.text; $('#hwImg').checked = !!h.kinds?.img; $('#hwLink').checked = !!h.kinds?.link; $('#hwLate').checked = !!h.allowLate;
+    $('#hwTitle').focus(); return;
+  }
+  if (act === 'close') return updateDoc(ref, { closed: true });
+  if (act === 'open') return updateDoc(ref, { closed: false });
+  if (act === 'publish') {
+    if (!confirm('把分數和評語公布給學生？（之後修改分數，要再按一次「更新已公布的成績」）')) return;
+    const b = writeBatch(db); let n = 0;
+    rows.forEach(({ st }) => { const gr = g[st.studentId]; if (!gr || (gr.score == null && !gr.comment)) return;
+      st.uids.forEach(u => { b.set(dref('feedback', h.id + '_' + u), { hid: h.id, uid: u, score: gr.score ?? null, max: h.max, comment: gr.comment || '', at: serverTimestamp() }); n++; }); });
+    b.update(ref, { published: true }); await b.commit(); toast(`已公布 ${n ? '' : '（目前沒有分數）'}`); return;
+  }
+  if (act === 'csv') {
+    const lines = [['學號', '姓名', '狀態', '繳交時間', '文字', '連結', '照片數', '分數', '滿分', '評語'],
+      ...rows.map(({ st, sub }) => { const gr = g[st.studentId] || {}; return [st.studentId, st.name, hwStatus(h, sub).s, sub ? isoTime(sub.at) : '', sub ? sub.text : '', sub ? sub.link : '', sub ? sub.nImg || 0 : '', gr.score ?? '', h.max, gr.comment || '']; })];
+    return download(`${C.name}_${h.title}_作業.csv`, '\uFEFF' + lines.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+  }
+  if (act === 'del') {
+    if (!confirm(`刪除作業「${h.title}」和所有學生繳交？`)) return;
+    const refs = [];
+    for (const n of ['submissions', 'subimgs', 'feedback']) (await getDocs(query(col(n), where('hid', '==', h.id)))).docs.forEach(d => refs.push(d.ref));
+    await commitDeletes(refs);
+    const b = writeBatch(db); b.delete(ref); b.delete(dref('agrades', h.id)); await b.commit();
+    selectHw(null);
+  }
+}
+
+// ---------- 統計資料下載 (4 cards + 學期總表) ----------
+async function loadStats() {
+  const answers = (await getDocs(col('answers'))).docs.map(d => d.data());
+  const att = attendanceMatrix(CHK_ALL);
+  const opened = Q.filter(q => q.status !== 'draft' && !['quiz', 'peer'].includes(q.type));
+  const quizzes = Q.filter(q => q.type === 'quiz' && q.status !== 'draft').sort((a, b) => (toDate(a.openedAt) || 0) - (toDate(b.openedAt) || 0));
+  const hws = [...HW].sort((a, b) => toDate(a.due) - toDate(b.due));
+  const subs = (await getDocs(col('submissions'))).docs.map(d => d.data());
+  const rows = studentList().map(st => {
+    const mine = answers.filter(a => st.uids.includes(a.uid) || a.studentId === st.studentId);
+    const answered = opened.filter(q => mine.some(a => a.questionId === q.id)).length;
+    const qz = quizzes.map(q => { const a = mine.find(x => x.questionId === q.id); return a ? quizScore(q, a).total : null; });
+    const hw = hws.map(h => { const gr = ((AGR[h.id] || {}).g || {})[st.studentId] || {}; const sub = subs.find(x => x.hid === h.id && st.uids.includes(x.uid)); return { score: gr.score ?? null, sub: !!sub, late: !!(sub && sub.late) }; });
+    const ar = att.rows.find(r => r.st.studentId === st.studentId) || { rate: 0, cells: [] };
+    return { st, rate: ar.rate, cells: ar.cells, answered, qz, hw };
+  });
+  return { rows, opened, quizzes, hws, att, answers, subs };
+}
+let statView = null;
+$$('#tab-t [data-stat]').forEach(b => b.onclick = () => showStat(b.dataset.stat));
+async function showStat(v) {
+  statView = v;
+  $$('#tab-t [data-stat]').forEach(b => b.classList.toggle('on', b.dataset.stat === v));
+  $('#statBox').innerHTML = '<p class="muted" style="text-align:center">載入中…</p>';
+  try {
+    if (v === 'person') return renderStatPerson();
+    if (v === 'attend') return renderStatAttend();
+    if (v === 'feedback') return renderStatFeedback();
+    STATS = await loadStats();
+    if (v === 'course') renderStatCourse(); else renderStats();
+  } catch (e) { fail(e); }
+}
+const csvOut = (name, lines) => download(`${C.name}_${name}.csv`, '﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+const statHead = (title, note) => `<div class="row wrap" style="gap:8px;margin-bottom:8px"><h3>${title}</h3><div class="spacer"></div><button class="small" id="statDl">⬇ 下載 CSV</button></div>${note ? `<p class="small muted">${note}</p>` : ''}`;
+// 個人作答狀況: pick a student
+function renderStatPerson() {
+  const studs = studentList();
+  $('#statBox').innerHTML = `<div class="card"><h3>個人作答狀況</h3><p class="small muted">點一位學生，查看他的出缺席、題目、考卷、作業。</p>
+    <input id="spSearch" placeholder="搜尋學號或姓名" style="max-width:260px;margin:6px 0 10px"><div id="spList" class="gun"></div></div>`;
+  const draw = () => { const q = $('#spSearch').value.trim().toLowerCase();
+    $('#spList').innerHTML = studs.filter(s => !q || (s.studentId + s.name).toLowerCase().includes(q)).map(s => `<div><span class="muted small">${esc(s.studentId)}</span> <span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span></div>`).join('') || '<p class="muted small">還沒有學生</p>';
+    $$('#spList [data-stu]').forEach(el => el.onclick = () => openStudent(el.dataset.stu)); };
+  $('#spSearch').oninput = draw; draw();
+}
+// 課程作答狀況: students × questions
+function renderStatCourse() {
+  const { rows, opened, answers } = STATS;
+  const cell = (q, st) => { const a = answers.find(x => x.questionId === q.id && (st.uids.includes(x.uid) || x.studentId === st.studentId)); if (!a) return null;
+    if (q.type === 'single' || q.type === 'multi') { const key = KEYS[q.id] || []; const txt = (a.choice || []).map(j => LETTERS[j]).join(''); return { txt, ok: key.length ? JSON.stringify([...(a.choice || [])].sort()) === JSON.stringify([...key].sort()) : null }; }
+    return { txt: '✓', ok: null }; };
+  $('#statBox').innerHTML = `<div class="card" style="overflow:auto">${statHead('課程作答狀況', `每一列是一位學生，每一欄是一題（${opened.length} 題）。綠色＝答對，紅色＝答錯，✓＝已作答。`)}
+    <table class="stat-table"><tr><th>學號</th><th>姓名</th><th>作答</th>${opened.map((q, i) => `<th title="${esc(q.title)}">${i + 1}<div class="small muted">${esc((q.folder || '').slice(0, 6))}</div></th>`).join('')}</tr>
+    ${rows.map(r => `<tr><td>${esc(r.st.studentId)}</td><td>${esc(r.st.name)}</td><td>${r.answered}/${opened.length}</td>${opened.map(q => { const c = cell(q, r.st); return `<td>${c ? `<span class="chip ${c.ok === true ? 'done' : c.ok === false ? 'abs' : ''}" style="padding:0 6px">${esc(c.txt)}</span>` : '<span class="muted">—</span>'}</td>`; }).join('')}</tr>`).join('')}</table>
+    <div class="small muted" style="margin-top:8px">${opened.map((q, i) => `${i + 1}. ${esc(q.title.slice(0, 30))}`).join('　')}</div></div>`;
+  $('#statDl').onclick = () => csvOut('課程作答狀況', [['學號', '姓名', '作答數', ...opened.map((q, i) => `${i + 1}.${q.title}`)], ...rows.map(r => [r.st.studentId, r.st.name, r.answered, ...opened.map(q => { const c = cell(q, r.st); return c ? c.txt + (c.ok === true ? '(對)' : c.ok === false ? '(錯)' : '') : ''; })])]);
+}
+// 出缺席紀錄
+function renderStatAttend() {
+  const { rcs, rows } = attendanceMatrix(CHK_ALL);
+  const short = r => { const d = toDate(r.openedAt); return d ? `${d.getMonth() + 1}/${d.getDate()}` : '—'; };
+  const sym = { '出席': '✓', '遲到': '遲', '請假': '假', '缺席': '✗', '未簽到': '·', '未點': '✗' };
+  $('#statBox').innerHTML = `<div class="card" style="overflow:auto">${statHead('出缺席紀錄', '✓ 出席 · 遲 遲到 · 假 請假 · ✗ 缺席。出席率＝(出席＋遲到) ÷ 點名次數。')}
+    <table class="stat-table"><tr><th>學號</th><th>姓名</th>${rcs.map(r => `<th>${short(r)}</th>`).join('')}<th>出席率</th></tr>
+    ${rows.map(x => `<tr><td>${esc(x.st.studentId)}</td><td>${esc(x.st.name)}</td>${x.cells.map(s => `<td><span class="chip ${chipCls(s)}" style="padding:1px 7px">${sym[s] || s}</span></td>`).join('')}<td><b>${x.rate}%</b></td></tr>`).join('') || '<tr><td class="muted" colspan="3">還沒有資料</td></tr>'}</table></div>`;
+  $('#statDl').onclick = () => $('#expRc').click();
+}
+// 學生回饋紀錄 (討論區)
+function renderStatFeedback() {
+  const studs = studentList();
+  const by = st => POSTS.filter(p => !p.teacher && (st.uids.includes(p.uid) || p.studentId === st.studentId));
+  const tops = st => TOP.filter(t => t.uid && (st.uids.includes(t.uid) || t.studentId === st.studentId));
+  $('#statBox').innerHTML = `<div class="card">${statHead('學生回饋紀錄', `討論區：${TOP.length} 個主題、${POSTS.filter(p => !p.teacher).length} 則學生回覆。點學生展開內容。`)}
+    <table><tr><th>學號</th><th>姓名</th><th>發起主題</th><th>回覆數</th><th>最後發言</th></tr>
+    ${studs.map(st => { const ps = by(st), ts = tops(st), last = [...ps, ...ts].map(p => toDate(p.at)).filter(Boolean).sort((a, b) => b - a)[0];
+      return `<tr><td>${esc(st.studentId)}</td><td><details><summary class="clickable">${esc(st.name)}</summary>${[...ts.map(t => `<div class="small">📌 ${esc(t.title)}</div>`), ...ps.map(p => `<div class="small">・${esc(p.text.slice(0, 120))} <span class="muted">— ${esc((TOP.find(t => t.id === p.tid) || {}).title || '')}</span></div>`)].join('') || '<div class="small muted">沒有發言</div>'}</details></td><td>${ts.length}</td><td>${ps.length}</td><td class="muted">${last ? fmtTime(last) : ''}</td></tr>`; }).join('')}</table></div>`;
+  $('#statDl').onclick = () => csvOut('學生回饋紀錄', [['學號', '姓名', '類型', '討論主題', '內容', '時間'],
+    ...TOP.filter(t => t.uid && t.studentId).map(t => [t.studentId, t.name, '發起主題', t.title, t.body || '', isoTime(t.at)]),
+    ...POSTS.filter(p => !p.teacher).map(p => [p.studentId, p.name, '回覆', (TOP.find(t => t.id === p.tid) || {}).title || '', p.text, isoTime(p.at)])]);
+}
+// 學期總表
+function renderStats() {
+  if (!STATS) return;
+  const { rows, opened, quizzes, hws, att } = STATS;
+  $('#statBox').innerHTML = `<div class="card" style="overflow:auto">${statHead('學期總表', '每位學生的出席、課堂作答、考卷、作業一次看。點姓名看個人狀況。')}<table class="stat-table"><tr><th>學號</th><th>姓名</th><th>出席率<div class="small muted">${att.rcs.length} 次</div></th><th>課堂作答<div class="small muted">${opened.length} 題</div></th>${quizzes.map(q => `<th title="${esc(q.title)}">${esc(q.title.slice(0, 8))}<div class="small muted">考卷</div></th>`).join('')}${hws.map(h => `<th title="${esc(h.title)}">${esc(h.title.slice(0, 8))}<div class="small muted">作業 /${h.max}</div></th>`).join('')}</tr>
+    ${rows.map(r => `<tr><td>${esc(r.st.studentId)}</td><td><span class="clickable" data-stu="${esc(r.st.studentId)}">${esc(r.st.name)}</span></td><td>${att.rcs.length ? r.rate + '%' : '—'}</td><td>${r.answered} / ${opened.length}</td>${r.qz.map(v => `<td>${v ?? '<span class="muted">—</span>'}</td>`).join('')}${r.hw.map(x => `<td>${x.score ?? (x.sub ? `<span class="chip ${x.late ? 'late' : 'done'}" style="padding:0 6px">${x.late ? '遲交' : '已繳'}</span>` : '<span class="chip abs" style="padding:0 6px">未繳</span>')}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="4" class="muted">還沒有學生</td></tr>'}
+  </table></div>`;
+  $$('#statBox [data-stu]').forEach(el => el.onclick = () => openStudent(el.dataset.stu));
+  $('#statDl').onclick = () => {
+    const grp = sid => ((C.groups || []).find(g => (g.members || []).includes(sid)) || {}).name || '';
+    csvOut('學期總表', [['學號', '姓名', '組別', `出席率(${att.rcs.length}次)`, `課堂作答(${opened.length}題)`, ...quizzes.map(q => `考卷:${q.title}`), ...hws.map(h => `作業:${h.title}(/${h.max})`)],
+      ...rows.map(r => [r.st.studentId, r.st.name, grp(r.st.studentId), att.rcs.length ? r.rate + '%' : '', r.answered, ...r.qz.map(v => v ?? ''), ...r.hw.map(x => x.score ?? (x.sub ? (x.late ? '遲交' : '已繳') : '未繳'))])]);
+  };
+}
+// publish each student's numbers + class rank (shown on the student's 課堂資訊 → 課程相關)
+const rankOf = (vals, v) => 1 + vals.filter(x => x > v).length;
+async function publishStats(quiet) {
+  try {
+    const answers = (await getDocs(col('answers'))).docs.map(d => d.data());
+    const opened = Q.filter(q => q.status !== 'draft');
+    const gradable = opened.filter(q => (q.type === 'single' || q.type === 'multi') && (KEYS[q.id] || []).length && q.showResult);
+    const att = attendanceMatrix(CHK_ALL), studs = studentList().filter(s => s.uids.length);
+    const per = studs.map(st => {
+      const mine = answers.filter(a => st.uids.includes(a.uid));
+      const answered = opened.filter(q => mine.some(a => a.questionId === q.id)).length;
+      const correct = gradable.filter(q => { const a = mine.find(x => x.questionId === q.id); return a && JSON.stringify([...(a.choice || [])].sort()) === JSON.stringify([...KEYS[q.id]].sort()); }).length;
+      const ar = att.rows.find(r => r.st.studentId === st.studentId) || { cells: [], rate: 0 };
+      const rc = {}; att.rcs.forEach((r, i) => { const s = ar.cells[i]; if (r.status !== 'open') rc[r.id] = (s === '未點' || s === '未簽到') ? '缺席' : s; });
+      return { st, answered, correct, rate: ar.rate, rc };
+    });
+    const n = studentList().length;
+    for (let i = 0; i < per.length; i += 200) {
+      const b = writeBatch(db);
+      per.slice(i, i + 200).forEach(p => p.st.uids.forEach(u => b.set(dref('pubstats', u), {
+        answered: p.answered, opened: opened.length, correct: p.correct, graded: gradable.length, rc: p.rc, n,
+        rankAnswer: rankOf(per.map(x => x.answered), p.answered), rankCorrect: gradable.length ? rankOf(per.map(x => x.correct), p.correct) : null,
+        rankAttend: att.rcs.length ? rankOf(per.map(x => x.rate), p.rate) : null, at: serverTimestamp() })));
+      await b.commit();
+    }
+    $('#pubInfo').textContent = `學生端排名已更新（${fmtTime(new Date())}）`;
+    if (!quiet) toast('已更新學生端統計');
+  } catch (e) { if (!quiet) fail(e); else console.error(e); }
+}
+$('#pubStats').onclick = () => publishStats(false);
+async function openStudent(sid) {
+  const st = studentList().find(s => s.studentId === sid); if (!st) return;
+  $('#smTitle').textContent = `${st.name}（${st.studentId}）個人狀況`;
+  $('#smBody').innerHTML = '<p class="muted">載入中…</p>'; $('#stuModal').classList.remove('hidden');
+  try {
+    if (!STATS) STATS = await loadStats();
+    const { rows, opened, quizzes, hws, att, answers } = STATS;
+    const r = rows.find(x => x.st.studentId === sid) || { cells: [], qz: [], hw: [], answered: 0, rate: 0 };
+    const grp = ((C.groups || []).find(g => (g.members || []).includes(sid)) || {}).name;
+    const mine = answers.filter(a => st.uids.includes(a.uid) || a.studentId === sid);
+    const sym = { '出席': '✓', '遲到': '遲', '請假': '假', '缺席': '✗', '未簽到': '·' };
+    $('#smBody').innerHTML = `
+      <div class="row wrap" style="gap:24px;margin:6px 0 12px">
+        <div class="stat"><span class="small muted">出席率</span><span class="bignum">${att.rcs.length ? r.rate + '%' : '—'}</span></div>
+        <div class="stat"><span class="small muted">課堂作答</span><span class="bignum">${r.answered}<span class="small muted"> / ${opened.length}</span></span></div>
+        <div class="stat"><span class="small muted">作業繳交</span><span class="bignum">${r.hw.filter(x => x.sub).length}<span class="small muted"> / ${hws.length}</span></span></div>
+        <div class="stat"><span class="small muted">組別</span><span class="bignum" style="font-size:24px">${esc(grp || '—')}</span></div></div>
+      <h4>出缺席</h4><div class="row wrap small" style="gap:6px;margin-bottom:10px">${att.rcs.map((rc, i) => { const s = r.cells[i]; return `<span class="chip ${chipCls(s)}" title="${esc(rc.title)}">${(toDate(rc.openedAt) ? (toDate(rc.openedAt).getMonth() + 1) + '/' + toDate(rc.openedAt).getDate() : '')} ${sym[s] || s}</span>`; }).join('') || '<span class="muted">沒有點名紀錄</span>'}</div>
+      <h4>考卷</h4><table style="margin-bottom:10px">${quizzes.map((q, i) => { const max = (q.items || []).reduce((t, it) => t + (Number(it.points) || 0), 0); return `<tr><td>${esc(q.title)}</td><td>${r.qz[i] ?? '<span class="muted">未作答</span>'} / ${max}</td></tr>`; }).join('') || '<tr><td class="muted">沒有考卷</td></tr>'}</table>
+      <h4>作業</h4><table style="margin-bottom:10px">${hws.map((h, i) => { const x = r.hw[i], gr = ((AGR[h.id] || {}).g || {})[sid] || {}; return `<tr><td>${esc(h.title)}</td><td><span class="chip ${x.sub ? (x.late ? 'late' : 'done') : 'abs'}">${x.sub ? (x.late ? '遲交' : '已繳交') : '未繳交'}</span></td><td>${x.score ?? '—'} / ${h.max}</td><td class="small muted">${esc(gr.comment || '')}</td></tr>`; }).join('') || '<tr><td class="muted">沒有作業</td></tr>'}</table>
+      <h4>課堂題目</h4><table>${opened.map(q => { const a = mine.find(x => x.questionId === q.id); let txt = '';
+        if (a) txt = (q.type === 'single' || q.type === 'multi') ? (a.choice || []).map(j => LETTERS[j]).join(', ') : q.type === 'survey' ? '已填答' : (a.text || (a.image ? '📷 照片' : '已作答'));
+        return `<tr><td class="small muted">${esc(q.folder || '')}</td><td>${esc(q.title.slice(0, 40))}</td><td>${a ? esc(txt) : '<span class="chip abs">未作答</span>'}</td></tr>`; }).join('') || '<tr><td class="muted">沒有題目</td></tr>'}</table>`;
+  } catch (e) { fail(e); }
+}
+$('#smClose').onclick = () => $('#stuModal').classList.add('hidden');
+
 // ---------- announcements ----------
 $('#aPost').onclick = async () => {
   const title = $('#aTitle').value.trim(); if (!title) return toast('請輸入標題');
@@ -838,10 +1257,54 @@ $('#loadCounts').onclick = async () => {
 };
 function renderStudents() {
   if (!C) return;
-  const total = Q.filter(q => q.status !== 'draft').length;
-  const rows = studentList().map(s => `<tr><td>${esc(s.studentId)}</td><td>${esc(s.name)}</td><td>${counts ? `${counts[s.studentId] || 0} / ${total}` : '—'}</td><td class="muted">${fmtTime(s.lastSeen)}</td></tr>`).join('');
-  $('#sTable').innerHTML = `<table><tr><th>學號</th><th>姓名</th><th>作答題數</th><th>最後上線</th></tr>${rows || '<tr><td colspan="4" class="muted">還沒有學生加入</td></tr>'}</table>`;
+  const total = Q.filter(q => q.status !== 'draft').length, sort = $('#stuSort').value, q = ($('#stuSearch').value || '').trim().toLowerCase();
+  const grpOf = sid => ((C.groups || []).find(g => (g.members || []).includes(sid)) || {}).name || '';
+  let list = studentList().filter(s => !q || (s.studentId + s.name).toLowerCase().includes(q));
+  if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  if (sort === 'join') list.sort((a, b) => (toDate(a.joinedAt) || Infinity) - (toDate(b.joinedAt) || Infinity));
+  const rows = list.map((s, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(s.studentId)}</td><td><span class="clickable" data-stu="${esc(s.studentId)}">${esc(s.name)}</span> <span class="small muted">${esc(grpOf(s.studentId))}</span></td>
+    <td>${s.pending ? '<span class="chip">尚未加入</span>' : '<span class="chip done">已加入</span>'}</td><td>${counts ? `${counts[s.studentId] || 0} / ${total}` : '—'}</td><td class="muted">${s.pending ? '' : fmtTime(s.lastSeen)}</td>
+    <td><button class="ghost small danger" data-drop="${esc(s.studentId)}">退選</button></td></tr>`).join('');
+  const dropped = (C.dropped || []);
+  $('#sTable').innerHTML = `<table><tr><th>#</th><th>學號</th><th>姓名</th><th>狀態</th><th>作答題數</th><th>最後上線</th><th></th></tr>${rows || '<tr><td colspan="7" class="muted">還沒有學生</td></tr>'}</table>
+    ${dropped.length ? `<p class="small muted" style="margin-top:10px">已退選：${dropped.map(sid => `${esc(sid)} <a href="#" data-undrop="${esc(sid)}">復原</a>`).join('、')}</p>` : ''}`;
+  $$('#sTable [data-stu]').forEach(el => el.onclick = () => openStudent(el.dataset.stu));
+  $$('#sTable [data-drop]').forEach(b => b.onclick = () => dropStudent(b.dataset.drop));
+  $$('#sTable [data-undrop]').forEach(a => a.onclick = e => { e.preventDefault(); updateDoc(doc(db, 'courses', C.id), { dropped: (C.dropped || []).filter(x => x !== a.dataset.undrop) }).then(() => toast('已復原，學生可以重新加入')).catch(fail); });
 }
+$('#stuSort').onchange = renderStudents;
+$('#stuSearch').oninput = renderStudents;
+async function dropStudent(sid) {
+  const st = studentList().find(s => s.studentId === sid); if (!st) return;
+  if (!confirm(`退選 ${st.name}（${sid}）？\n他會從名單和分組移除，也不能再用這個學號加入。\n（作答紀錄會保留，可以再「復原」）`)) return;
+  try {
+    const b = writeBatch(db);
+    b.update(doc(db, 'courses', C.id), { dropped: [...new Set([...(C.dropped || []), sid])], roster: (C.roster || []).filter(r => r.studentId !== sid), groups: (C.groups || []).map(g => ({ ...g, members: (g.members || []).filter(m => m !== sid) })) });
+    st.uids.forEach(u => b.delete(dref('students', u)));
+    await b.commit(); toast('已退選');
+  } catch (e) { fail(e); }
+}
+// 加選: paste "學號 姓名" lines
+$('#addStu').onclick = () => { $('#addModal').classList.remove('hidden'); $('#addText').value = ''; $('#addInfo').textContent = ''; $('#addText').focus(); };
+$('#addClose').onclick = () => $('#addModal').classList.add('hidden');
+$('#addText').oninput = () => { const n = parseRoster($('#addText').value).length; $('#addInfo').textContent = n ? `讀到 ${n} 位` : ''; };
+function parseRoster(t) {
+  return t.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const m = l.split(/[\t,，\s]+/).filter(Boolean); return m.length >= 2 ? { studentId: m[0].slice(0, 30), name: m.slice(1).join(' ').slice(0, 40) } : null; }).filter(Boolean);
+}
+$('#addGo').onclick = async () => {
+  const add = parseRoster($('#addText').value); if (!add.length) return toast('格式：一行一位「學號 姓名」');
+  const ids = new Set(add.map(r => r.studentId));
+  const roster = [...(C.roster || []).filter(r => !ids.has(r.studentId)), ...add];
+  try {
+    await updateDoc(doc(db, 'courses', C.id), { roster, dropped: (C.dropped || []).filter(x => !ids.has(x)) });
+    $('#addModal').classList.add('hidden'); toast(`已加選 ${add.length} 位`);
+  } catch (e) { fail(e); }
+};
+$('#stuCsv').onclick = () => {
+  const grpOf = sid => ((C.groups || []).find(g => (g.members || []).includes(sid)) || {}).name || '';
+  const lines = [['學號', '姓名', '組別', '狀態', '最後上線'], ...studentList().map(s => [s.studentId, s.name, grpOf(s.studentId), s.pending ? '尚未加入' : '已加入', s.pending ? '' : isoTime(s.lastSeen)])];
+  download(`${C.name}_修課名單.csv`, '﻿' + lines.map(l => l.map(csvCell).join(',')).join('\r\n'), 'text/csv');
+};
 
 // ---------- export / settings ----------
 function download(name, text, type) {
@@ -888,14 +1351,14 @@ $('#expJson').onclick = async () => {
     download(`${C.name}_yuvio.json`, JSON.stringify(plain(data), null, 1), 'application/json');
   } catch (e) { fail(e); }
 };
-$('#saveCourse').onclick = () => updateDoc(doc(db, 'courses', C.id), { name: $('#sName').value.trim().slice(0, 100) || C.name, semester: $('#sSem').value.trim().slice(0, 20) }).then(() => toast('已儲存')).catch(fail);
+$('#saveCourse').onclick = () => updateDoc(doc(db, 'courses', C.id), { name: $('#sName').value.trim().slice(0, 100) || C.name, semester: $('#sSem').value.trim().slice(0, 20), teacherName: $('#sTeacher').value.trim().slice(0, 40), ta: $('#sTa').value.trim().slice(0, 40) }).then(() => toast('已儲存')).catch(fail);
 $('#delCourse').onclick = async () => {
   if (prompt(`輸入課程名稱「${C.name}」確認刪除（無法復原，建議先下載 JSON）`) !== C.name) return;
   try {
     const cid = C.id, code = C.code;
     closeCourse();
     const refs = [];
-    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'students'])
+    for (const n of ['answers', 'reads', 'keys', 'questions', 'announcements', 'checkins', 'rollkeys', 'rollcalls', 'posts', 'topics', 'subimgs', 'submissions', 'feedback', 'agrades', 'assignments', 'pubstats', 'students'])
       (await getDocs(collection(db, 'courses', cid, n))).docs.forEach(d => refs.push(d.ref));
     await commitDeletes(refs);
     const b = writeBatch(db); b.delete(doc(db, 'codes', code)); b.delete(doc(db, 'courses', cid)); await b.commit();

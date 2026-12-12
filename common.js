@@ -37,7 +37,7 @@ export function isoTime(v) { const d = toDate(v); return d ? d.toISOString() : '
 
 // Shrink a photo before saving. Firestore documents must stay under 1 MB,
 // so we aim for ≤ ~600 KB (usually 100–250 KB at 1000 px).
-export function resizeImage(file, max = 1000) {
+export function resizeImage(file, max = 1000, maxLen = 600000) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -52,7 +52,7 @@ export function resizeImage(file, max = 1000) {
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(img, 0, 0, c.width, c.height);
         out = c.toDataURL('image/jpeg', q);
-        if (out.length < 600000) return resolve(out);
+        if (out.length < maxLen) return resolve(out);
         size = Math.round(size * 0.8); q = Math.max(0.5, q - 0.06);
       }
       resolve(out);

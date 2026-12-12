@@ -10,10 +10,10 @@
 <body>
 <div class="top">
   <button class="ghost hidden" id="backBtn" style="padding:4px 8px">←</button>
-  <div class="logo">YU<span>VIO</span></div>
-  <div class="small muted" id="cTitle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+  <div class="logo" id="logo">YU<span>VIO</span></div>
+  <div id="cTitle" class="ctitle"></div>
   <div class="spacer"></div>
-  <span class="small muted" style="white-space:nowrap"><span class="status-dot" id="dot"></span><span id="who"></span></span>
+  <div id="homeBtns" class="row hidden" style="gap:6px"><button class="ghost" id="meBtn" title="我的">👤</button><button class="primary" id="plusBtn" title="加入課程" style="font-size:20px;line-height:1;padding:5px 12px">＋</button></div>
 </div>
 
 <div class="stu">
@@ -23,7 +23,6 @@
     <p class="muted small" id="pHint">第一次使用請輸入學號與姓名（之後不用再輸入）。</p>
     <label>學號</label><input id="pSid" autocomplete="off">
     <label>姓名</label><input id="pName" autocomplete="name">
-    <div id="pCodeBox"><label>課程代碼（掃 QR code 會自動帶入）</label><input id="pCode" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:3px"></div>
     <button class="primary" id="pBtn" style="width:100%;margin-top:16px;padding:12px">開始</button>
     <button class="ghost hidden" id="pCancel" style="width:100%;margin-top:6px">取消</button>
     <p class="small" style="color:var(--warn)" id="pErr"></p>
@@ -31,14 +30,8 @@
 
   <!-- Home: my courses -->
   <div id="vHome" class="hidden">
-    <div class="row" style="margin:4px 2px 10px"><h2>全部課程</h2><div class="spacer"></div><button class="small" id="meBtn">👤 我的</button><button class="primary" id="plusBtn" title="加入課程" style="font-size:20px;line-height:1;padding:6px 13px">＋</button></div>
+    <div class="row" style="margin:4px 2px 4px"><h2>全部課程</h2></div>
     <div id="courseList"></div>
-    <div class="card hidden" id="joinCard">
-      <h3>加入課程</h3>
-      <p class="muted small" style="margin:4px 0 8px">掃老師的 QR code，或輸入課程代碼。</p>
-      <div class="row"><input id="hCode" placeholder="課程代碼" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:3px"><button class="primary" id="hJoin" style="white-space:nowrap">加入</button></div>
-      <p class="small" style="color:var(--warn)" id="hErr"></p>
-    </div>
   </div>
 
   <!-- Me -->
@@ -64,10 +57,20 @@
     <button data-p="list"><span class="ic">?</span>題目列表 <span class="pill live hidden" id="todoN"></span></button>
     <button data-p="rc"><span class="ic">✋</span>點名簽到 <span class="pill live hidden" id="rcN"></span></button>
     <button data-p="hist"><span class="ic">◷</span>歷史紀錄</button>
-    <button data-p="ann"><span class="ic">✉</span>公告 <span class="pill live hidden" id="unreadN"></span></button>
+    <button data-p="disc"><span class="ic">💬</span>回饋討論</button>
+    <button data-p="ann"><span class="ic">📋</span>課堂資訊 <span class="pill live hidden" id="unreadN"></span></button>
   </nav>
 </div>
 
+<div id="joinModal" class="modal hidden">
+  <div class="card" style="width:min(420px,100%)">
+    <div class="row"><h3>加入課程</h3><div class="spacer"></div><button class="ghost" id="hClose">✕</button></div>
+    <p class="muted small" style="margin:4px 0 8px">輸入老師給的課程代碼（掃 QR code 會自動加入）。</p>
+    <input id="hCode" placeholder="課程代碼" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:4px;font-size:20px;text-align:center">
+    <button class="primary" id="hJoin" style="width:100%;margin-top:12px;padding:12px">加入</button>
+    <p class="small" style="color:var(--warn)" id="hErr"></p>
+  </div>
+</div>
 <div id="lightbox" class="modal lightbox hidden"><img></div>
 <script src="config.js"></script>
 <script type="module" src="student.js"></script>

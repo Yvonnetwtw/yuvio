@@ -26,6 +26,13 @@ service cloud.firestore {
         && (request.resource.data.text is string && request.resource.data.text.size() <= 5000)
         && get(/databases/$(database)/documents/courses/$(cid)/questions/$(request.resource.data.questionId)).data.status == 'live';
     }
+    function hwDoc(cid, hid) { return get(/databases/$(database)/documents/courses/$(cid)/assignments/$(hid)).data; }
+    // 作業: open if not closed, and before the due time unless late submissions are allowed
+    function hwOpen(cid, hid) {
+      return hwDoc(cid, hid).get('closed', false) != true
+        && (request.time <= hwDoc(cid, hid).due || hwDoc(cid, hid).get('allowLate', false) == true);
+    }
+    function rcDoc(cid, rid) { return get(/databases/$(database)/documents/courses/$(cid)/rollcalls/$(rid)).data; }
     function isOwnerAfter(cid) { return getAfter(/databases/$(database)/documents/courses/$(cid)).data.owner == request.auth.uid; }
 
     // Course code → course id (students look this up after scanning the QR)
@@ -59,12 +66,15 @@ service cloud.firestore {
           && request.resource.data.studentId is string
           && request.resource.data.studentId.size() > 0 && request.resource.data.studentId.size() <= 30
           && request.resource.data.name is string
-          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+          && !(request.resource.data.studentId in courseDoc(cid).data.get('dropped', []));
         allow delete: if isOwner(cid);
       }
       match /answers/{aid} {
-        allow read: if isOwner(cid)
+        allow get: if isOwner(cid)
           || (signedIn() && aid.matches('.*_' + request.auth.uid));
+        allow list: if isOwner(cid)
+          || (signedIn() && resource.data.uid == request.auth.uid);
         allow create: if validAnswer(cid, aid);
         // 交卷規則: questions with lock == true can't be changed after the first submit
         allow update: if validAnswer(cid, aid)
@@ -91,11 +101,84 @@ service cloud.firestore {
         allow create: if isMember(cid)
           && chk == request.resource.data.rid + '_' + request.auth.uid
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.keys().hasOnly(['rid', 'uid', 'studentId', 'name', 'code', 'at'])
+          && request.resource.data.keys().hasOnly(['rid', 'uid', 'studentId', 'name', 'code', 'at', 'lat', 'lng', 'acc', 'dist'])
           && request.resource.data.studentId == get(studentPath(cid)).data.studentId
-          && get(/databases/$(database)/documents/courses/$(cid)/rollcalls/$(request.resource.data.rid)).data.status == 'open'
-          && request.resource.data.code == get(/databases/$(database)/documents/courses/$(cid)/rollkeys/$(request.resource.data.rid)).data.code;
+          && rcDoc(cid, request.resource.data.rid).status == 'open'
+          && (rcDoc(cid, request.resource.data.rid).get('mode', 'code') == 'gps'
+              ? (request.resource.data.lat is number && request.resource.data.lng is number)
+              : request.resource.data.code == get(/databases/$(database)/documents/courses/$(cid)/rollkeys/$(request.resource.data.rid)).data.code);
         allow delete: if isOwner(cid);
+      }
+      // 學生討論區: teacher creates topics; class members reply
+      match /topics/{tid} {
+        allow read: if isOwner(cid) || isMember(cid);
+        allow write: if isOwner(cid);
+        // students may start a topic themselves (no teacher approval) while the 討論區 is on
+        allow create: if isMember(cid)
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['title', 'body', 'open', 'at', 'uid', 'studentId', 'name'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+          && request.resource.data.body is string && request.resource.data.body.size() <= 5000
+          && request.resource.data.open == true
+          && request.resource.data.studentId == get(studentPath(cid)).data.studentId
+          && courseDoc(cid).data.get('discussOn', true) != false;
+        allow delete: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
+      }
+      // each student's own numbers + class rank, written by the teacher (課堂資訊 → 課程相關)
+      match /pubstats/{uid} {
+        allow get: if isOwner(cid) || (signedIn() && request.auth.uid == uid);
+        allow list, write: if isOwner(cid);
+      }
+      match /posts/{pid} {
+        allow read: if isOwner(cid) || isMember(cid);
+        allow create: if (isOwner(cid) && request.resource.data.uid == request.auth.uid)
+          || (isMember(cid)
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['tid', 'uid', 'studentId', 'name', 'text', 'at'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+            && request.resource.data.studentId == get(studentPath(cid)).data.studentId
+            && courseDoc(cid).data.get('discussOn', true) != false
+            && get(/databases/$(database)/documents/courses/$(cid)/topics/$(request.resource.data.tid)).data.get('open', true) != false);
+        allow delete: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
+      }
+      // 作業 assignments
+      match /assignments/{hid} {
+        allow read: if isOwner(cid) || isMember(cid);
+        allow write: if isOwner(cid);
+      }
+      match /agrades/{hid} {
+        allow read, write: if isOwner(cid);
+      }
+      match /submissions/{sid} {
+        allow get: if isOwner(cid) || (signedIn() && sid.matches('.*_' + request.auth.uid));
+        allow list: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
+        allow create, update: if isMember(cid)
+          && sid == request.resource.data.hid + '_' + request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['hid', 'uid', 'studentId', 'name', 'text', 'link', 'nImg', 'late', 'at', 'edits'])
+          && request.resource.data.studentId == get(studentPath(cid)).data.studentId
+          && request.resource.data.text is string && request.resource.data.text.size() <= 5000
+          && request.resource.data.link is string && request.resource.data.link.size() <= 500
+          && request.resource.data.late == (request.time > hwDoc(cid, request.resource.data.hid).due)
+          && hwOpen(cid, request.resource.data.hid);
+        allow delete: if isOwner(cid);
+      }
+      match /subimgs/{sid} {
+        allow get: if isOwner(cid) || (signedIn() && sid.matches('.*_' + request.auth.uid));
+        allow list: if isOwner(cid);
+        allow create, update: if isMember(cid)
+          && sid == request.resource.data.hid + '_' + request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['hid', 'uid', 'images'])
+          && request.resource.data.images is list && request.resource.data.images.size() <= 3
+          && hwOpen(cid, request.resource.data.hid);
+        allow delete: if isOwner(cid);
+      }
+      match /feedback/{fid} {
+        allow get: if isOwner(cid) || (signedIn() && fid.matches('.*_' + request.auth.uid));
+        allow list: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
+        allow write: if isOwner(cid);
       }
       match /reads/{rid} {
         allow read: if isOwner(cid) || (signedIn() && resource.data.uid == request.auth.uid);
